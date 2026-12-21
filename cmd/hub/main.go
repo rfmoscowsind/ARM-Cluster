@@ -54,7 +54,7 @@ type Session struct {
 }
 type Ticket struct {
 	Session, Node, ConsoleID string
-	Expires time.Time
+	Expires                  time.Time
 }
 type Hub struct {
 	cfg           Config
