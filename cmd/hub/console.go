@@ -1,8 +1,8 @@
 package main
 
 import (
-	"errors"
 	"encoding/json"
+	"errors"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/ssh"
 	"io"
@@ -44,23 +44,34 @@ func (h *Hub) issueTicket(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "ticket limit")
 		return
 	}
-	if session,ok:=h.sessions[id];!ok||session.Role!="admin"||!now.Before(session.Expires){h.mu.Unlock();fail(w,401,"session expired");return}
+	if session, ok := h.sessions[id]; !ok || session.Role != "admin" || !now.Before(session.Expires) {
+		h.mu.Unlock()
+		fail(w, 401, "session expired")
+		return
+	}
 	h.tickets[t] = Ticket{id, n.ID, now.Add(30 * time.Second)}
 	h.mu.Unlock()
 	j(w, 200, map[string]string{"ticket": t})
 }
-func(h *Hub)consumeTicket(sid,code string)(Ticket,bool){
- h.mu.Lock();defer h.mu.Unlock()
- t,ok:=h.tickets[code];now:=time.Now()
- if !ok||t.Session!=sid{return Ticket{},false}
- delete(h.tickets,code)
- s,ok:=h.sessions[sid]
- return t,ok&&s.Role=="admin"&&now.Before(s.Expires)&&now.Before(t.Expires)
+func (h *Hub) consumeTicket(sid, code string) (Ticket, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	t, ok := h.tickets[code]
+	now := time.Now()
+	if !ok || t.Session != sid {
+		return Ticket{}, false
+	}
+	delete(h.tickets, code)
+	s, ok := h.sessions[sid]
+	return t, ok && s.Role == "admin" && now.Before(s.Expires) && now.Before(t.Expires)
 }
-func pinnedHostKey(expected string) ssh.HostKeyCallback{
- return func(_ string,_ net.Addr,k ssh.PublicKey)error{
- if ssh.FingerprintSHA256(k)!=expected{return errors.New("host key mismatch")};return nil
- }
+func pinnedHostKey(expected string) ssh.HostKeyCallback {
+	return func(_ string, _ net.Addr, k ssh.PublicKey) error {
+		if ssh.FingerprintSHA256(k) != expected {
+			return errors.New("host key mismatch")
+		}
+		return nil
+	}
 }
 func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	sid, s, _ := h.session(r)
@@ -89,8 +100,10 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	if ws.ReadJSON(&req) != nil {
 		return
 	}
-	t,ok:=h.consumeTicket(sid,req.Ticket)
-	if !ok{return}
+	t, ok := h.consumeTicket(sid, req.Ticket)
+	if !ok {
+		return
+	}
 	n := h.nodes[t.Node]
 	key, e := os.ReadFile(n.SSHKey)
 	if e != nil {
@@ -189,23 +202,42 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	pumps.Add(2)
 	go pump(out)
 	go pump(er)
-	go func(){_ = sh.Wait();pumps.Wait();ws.Close()}()
+	go func() { _ = sh.Wait(); pumps.Wait(); ws.Close() }()
 	for {
 		ws.SetReadDeadline(time.Now().Add(10 * time.Minute))
 		typ, b, e := ws.ReadMessage()
 		if e != nil {
 			return
 		}
-		if typ==websocket.TextMessage {
-			var resize struct{Type string `json:"type"`;Rows int `json:"rows"`;Cols int `json:"cols"`}
-			if json.Unmarshal(b,&resize)!=nil||resize.Type!="resize"||resize.Rows<8||resize.Rows>200||resize.Cols<20||resize.Cols>300{return}
-			if e=tcp.SetWriteDeadline(time.Now().Add(5*time.Second));e!=nil{return}
-			if e=sh.WindowChange(resize.Rows,resize.Cols);e!=nil{return}
-			tcp.SetWriteDeadline(time.Time{});continue
+		if typ == websocket.TextMessage {
+			var resize struct {
+				Type string `json:"type"`
+				Rows int    `json:"rows"`
+				Cols int    `json:"cols"`
+			}
+			if json.Unmarshal(b, &resize) != nil || resize.Type != "resize" || resize.Rows < 8 || resize.Rows > 200 || resize.Cols < 20 || resize.Cols > 300 {
+				return
+			}
+			if e = tcp.SetWriteDeadline(time.Now().Add(5 * time.Second)); e != nil {
+				return
+			}
+			if e = sh.WindowChange(resize.Rows, resize.Cols); e != nil {
+				return
+			}
+			tcp.SetWriteDeadline(time.Time{})
+			continue
 		}
-		if typ!=websocket.BinaryMessage{return}
-		if e=tcp.SetWriteDeadline(time.Now().Add(5*time.Second));e!=nil{return}
-		if _,e=in.Write(b);e!=nil{return}
-		if e=tcp.SetWriteDeadline(time.Time{});e!=nil{return}
+		if typ != websocket.BinaryMessage {
+			return
+		}
+		if e = tcp.SetWriteDeadline(time.Now().Add(5 * time.Second)); e != nil {
+			return
+		}
+		if _, e = in.Write(b); e != nil {
+			return
+		}
+		if e = tcp.SetWriteDeadline(time.Time{}); e != nil {
+			return
+		}
 	}
 }

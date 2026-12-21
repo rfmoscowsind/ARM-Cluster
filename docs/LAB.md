@@ -1,21 +1,62 @@
-# Lab MVP, not production-ready
+# ARM Manager lab acceptance
 
-This branch implements an initial vertical slice: Go agent, HTTPS telemetry ingestion, SQLite raw history, Vue dashboard and key-pinned non-root SSH console with a short-lived ticket. Admin/viewer credentials are high-entropy random tokens configured as SHA-256 hashes; MFA, full audit durability, rollups, alerts, service metrics, enrollment UX, SSE and production release gates remain unfinished. Do not expose the lab to the internet. No root console. A valid trusted TLS certificate and per-node credentials are mandatory. Never commit actual network configuration, passwords, keys or tokens.
+This is a feature-branch lab candidate, not a production release. No live hub
+deployment, live STB enrollment, or production SSH acceptance is implied.
 
-Build: go mod tidy; go test ./...; go build ./cmd/hub; CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./cmd/agent; cd web && npm install && npm run build. Dependency lock files must be committed before release. Hub accepts a config JSON (see Go Config and Node); agent accepts a config JSON with node, url, token_file and ca_file. Install with dedicated users and restrict file permissions. For laboratory use only until acceptance.
+## Implemented source
 
-Design choice: custom Go slice to establish a single data path and exact API, not a performance comparison against Beszel. No historical telemetry or raw secrets stored on the STB. No hypervisor, no agent shell RPC, no automatic package updates. Raw history limited to 7 days; dashboard displays recent one-hour series only. Initial eMMC read is best effort and unsupported/missing sensors stay unavailable.
+- Go ARM64 agent with HTTPS push, scoped CA trust, CPU/memory/load/uptime,
+  temperature, non-loopback aggregate network rates, root filesystem and
+  best-effort eMMC indicators. Fixed read-only systemd service collection.
+  No command channel or persistent telemetry spool on the agent.
+- Go hub, per-node high-entropy hashed credentials, atomic duplicate-safe raw
+  samples, sequence and freshness checks, last-known inventory, SQLite WAL,
+  weighted minute/hour aggregates and deduplicated alert history.
+- Raw retention 7d; minute retention 90d; hourly retention 365d. History
+  ranges 1h/24h/7d/30d/90d/1y, bounded bucket counts. Missing values are not
+  zero-filled; the first bucket may begin slightly before the requested range.
+- Admin/viewer roles, secure cookies, origin checks, optional lab admin TOTP
+  with durable replay protection. Acknowledgment is admin-only, separate
+  from resolution; missing measurements do not imply recovery.
+- Non-root SSH console with pinned host key, one-use ticket, fresh admin
+  credential confirmation, bounded setup/session lifetime, PTY resize and
+  logout revocation. Console target is server-side inventory, not client input.
+- Vue 3 node tree, overview, summary, console, system, storage, network,
+  services, agent, alerts and task history. No production demo values.
+- Independent, uninstalled Hermes QA contract in integrations/hermes.
 
-Rollback: stop and disable only the newly installed manager/agent units; revoke only the panel-specific keys and credentials; preserve backups and existing SSH/production DNS configurations. No live deployment has been validated by this commit alone.
+## Repeatable isolated tests
 
-## Source QA extension
-History API returns a bounded bucket series for 1h (5s), 24h (1min), 7d (10min); count is the number of samples in each bucket and missing periods are not imputed. RAM percentage is averaged per sample. Raw retention remains seven days; persistent 90d/365d rollups and persistent alert acknowledgment are not implemented. Services are fixed read-only systemd observations with timestamps, unavailable if the collector fails. Current conditions are derived, not persisted alerts. Static web serving is restricted to the built frontend; the hub must not serve private configuration or arbitrary files.
+Use a disposable reviewed checkout with no live credentials or device routes.
+Go 1.24+, Node.js 20+, Python 3. Run scripts/source-qa.sh with the reviewed
+40-character commit SHA as an unprivileged user. The script checks a clean,
+formatted checkout, runs Go tests/vet, builds both binaries, installs locked
+frontend build dependencies and builds Vue, then runs contract tests.
 
-### Authentication and console QA
-Optional admin TOTP can be configured using a dedicated base32 authenticator secret in protected local configuration. When configured, admin login requires a six-digit code and rejects replay using an atomic SQLite step record. Lab setups without TOTP remain non-production. The console requires an admin session and fresh admin-token reauthentication, uses single-use tickets and checks pinned SSH host keys. The loopback-only mock SSH test exercises the PTY, input/output, resize, invalid origin, ticket reuse and logout revocation; it does not test actual STB access. No worker allowlist or live provisioning changes are part of source QA.
+Optional browser fixture: install Chromium and a pinned playwright-core test
+dependency outside the runtime tree. Build web/dist first, then run
+ARM_BROWSER_QA=1 NODE_PATH=<test-node-modules> go test -count=1 -run '^TestBrowserQA$' -v ./cmd/hub
+in the repository root. The fixture is loopback-only, uses synthetic data and
+a temporary HTTPS certificate. Certificate exceptions apply to that browser
+fixture only, not to agent or production TLS. The test exercises real frontend
+navigation, history ranges, alerts, viewer restrictions, search, mobile layout
+and logout. Backend SSH round-trip tests use a loopback mock SSH server and
+ephemeral test keys, not live devices.
 
-### Durable history extension
-Raw samples (7 days), minute aggregates (90 days) and hourly aggregates (365 days) are written atomically, with non-null counts and sums per metric. The migration backfills existing raw samples once; raw pruning never discards the last known node state. Long ranges use weighted bucket averages with explicit sample counts and no fake interpolation. The initial bucket may start up to one bucket before the requested duration. Current history includes 1h/24h/7d/30d/90d/1y. A disposable SQLite WAL database backup/restore test verifies integrity and retained aggregates. Durable min/max, operational off-LXC backup scheduling and persistent alert acknowledgment remain future gates.
+## Remaining release gates
 
-### Alert lifecycle
-Active conditions are persisted and deduplicated by node and condition code. Acknowledgment is admin-only and does not resolve an alert; severity changes require renewed acknowledgment. Missing measurements do not imply recovery. A periodic check detects stale/offline telemetry even without new samples. Resolved alerts are retained for one year. Thresholds are intentionally simple instantaneous lab thresholds, not yet calibrated production alert policy.
+Live TLS trust, agent enrollment and measured STB footprint, actual SSH
+credentials and host-key verification, four-node soak, hardware/sensor
+calibration, non-root systemd sandbox compatibility, operational backup
+schedule and off-LXC restore, dependency and release security review. MFA
+must be enabled and validated before production; the lab permits it to be
+omitted. Alert thresholds are simple instantaneous defaults, not calibrated
+hysteresis/duration rules. Current history aggregates sums/counts and averages,
+not all planned min/max metrics. Live deployment and any worker integration
+require independently reviewed authorized procedures. Do not bypass a blocked
+operation by using a different agent or shell.
+
+Never commit local configuration, inventory, secrets, certificates, SSH keys
+or tokens. Do not expose this lab to the public internet. Preserve existing
+DNS and SSH configuration. Roll back only dedicated manager/agent artifacts
+and panel-specific credentials using the approved deployment procedure.

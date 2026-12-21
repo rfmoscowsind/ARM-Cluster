@@ -41,7 +41,7 @@ type Config struct {
 	DB         string `json:"db"`
 	Web        string `json:"web"`
 	AdminHash  string `json:"admin_hash"`
-	AdminTOTP string `json:"admin_totp,omitempty"`
+	AdminTOTP  string `json:"admin_totp,omitempty"`
 	ViewerHash string `json:"viewer_hash"`
 	Nodes      []Node `json:"nodes"`
 }
@@ -63,7 +63,7 @@ type Hub struct {
 	active        chan struct{}
 	attempts      int
 	attemptWindow time.Time
-	dialSSH func(string,string,time.Duration)(net.Conn,error)
+	dialSSH       func(string, string, time.Duration) (net.Conn, error)
 }
 type NodeView struct {
 	ID       string           `json:"id"`
@@ -73,7 +73,7 @@ type NodeView struct {
 	Received int64            `json:"received"`
 	Sample   *protocol.Sample `json:"sample"`
 	Console  bool             `json:"console"`
-	Alerts []Condition `json:"alerts"`
+	Alerts   []Condition      `json:"alerts"`
 }
 
 func digest(v string) string { x := sha256.Sum256([]byte(v)); return hex.EncodeToString(x[:]) }
@@ -107,18 +107,25 @@ func decode(w http.ResponseWriter, r *http.Request, d any) error {
 	}
 	return nil
 }
-func validHash(s string)bool{b,e:=hex.DecodeString(s);return e==nil&&len(b)==32&&s==strings.ToLower(s)}
+func validHash(s string) bool {
+	b, e := hex.DecodeString(s)
+	return e == nil && len(b) == 32 && s == strings.ToLower(s)
+}
 func newHub(c Config) (*Hub, error) {
-	u,e:=url.Parse(c.Origin)
-	if e!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil||u.Path!=""||u.RawQuery!=""||u.Fragment!=""||!validHash(c.AdminHash)||(c.ViewerHash!=""&&(!validHash(c.ViewerHash)||c.ViewerHash==c.AdminHash))||len(c.Nodes)==0||len(c.Nodes)>64||c.DB=="" {
+	u, e := url.Parse(c.Origin)
+	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !validHash(c.AdminHash) || (c.ViewerHash != "" && (!validHash(c.ViewerHash) || c.ViewerHash == c.AdminHash)) || len(c.Nodes) == 0 || len(c.Nodes) > 64 || c.DB == "" {
 		return nil, errors.New("invalid config")
 	}
-	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, active: make(chan struct{}, 4),dialSSH:net.DialTimeout}
-	if c.AdminTOTP!="" {if _,e:=totpSecret(c.AdminTOTP);e!=nil{return nil,errors.New("invalid admin TOTP configuration")}}
-	addresses,hashes:=map[string]bool{},map[string]bool{c.AdminHash:true,c.ViewerHash:true}
+	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, active: make(chan struct{}, 4), dialSSH: net.DialTimeout}
+	if c.AdminTOTP != "" {
+		if _, e := totpSecret(c.AdminTOTP); e != nil {
+			return nil, errors.New("invalid admin TOTP configuration")
+		}
+	}
+	addresses, hashes := map[string]bool{}, map[string]bool{c.AdminHash: true, c.ViewerHash: true}
 	for _, n := range c.Nodes {
 		ip := net.ParseIP(n.Address)
-		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name)>128 || addresses[ip.String()] || hashes[n.TokenHash] {
+		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name) > 128 || addresses[ip.String()] || hashes[n.TokenHash] {
 			return nil, errors.New("invalid node")
 		}
 		if _, ok := h.nodes[n.ID]; ok {
@@ -127,7 +134,8 @@ func newHub(c Config) (*Hub, error) {
 		if n.SSHUser == "root" {
 			return nil, errors.New("root console disabled in lab")
 		}
-		addresses[ip.String()]=true;hashes[n.TokenHash]=true
+		addresses[ip.String()] = true
+		hashes[n.TokenHash] = true
 		h.nodes[n.ID] = n
 	}
 	db, e := sql.Open("sqlite", c.DB)
@@ -147,7 +155,10 @@ func newHub(c Config) (*Hub, error) {
 		db.Close()
 		return nil, e
 	}
-	if e=h.initHistory();e!=nil{db.Close();return nil,e}
+	if e = h.initHistory(); e != nil {
+		db.Close()
+		return nil, e
+	}
 	return h, nil
 }
 func (h *Hub) event(role, kind, node string) {
@@ -190,7 +201,7 @@ func (h *Hub) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Token string `json:"token"`
-		OTP string `json:"otp,omitempty"`
+		OTP   string `json:"otp,omitempty"`
 	}
 	if decode(w, r, &body) != nil {
 		fail(w, 400, "invalid request")
@@ -219,7 +230,12 @@ func (h *Hub) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid credential")
 		return
 	}
-	if role=="admin" && h.cfg.AdminTOTP!="" {if !h.acceptOTP(body.OTP,now){fail(w,401,"invalid or reused authenticator code");return}}
+	if role == "admin" && h.cfg.AdminTOTP != "" {
+		if !h.acceptOTP(body.OTP, now) {
+			fail(w, 401, "invalid or reused authenticator code")
+			return
+		}
+	}
 	id := random()
 	h.mu.Lock()
 	for k, s := range h.sessions {
@@ -285,15 +301,25 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 	}
 	var newest int64
 	var lastSeq uint64
-	if e=tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM samples WHERE node=? AND instance=?",s.Node,s.Instance).Scan(&lastSeq);e!=nil{fail(w,503,"storage unavailable");return}
-	if s.Seq<=lastSeq{fail(w,409,"sequence regression");return}
-	var latestInstance string;var latestSeq uint64
-	e = tx.QueryRow("SELECT at,instance,seq FROM node_latest WHERE node=?", s.Node).Scan(&newest,&latestInstance,&latestSeq)
+	if e = tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM samples WHERE node=? AND instance=?", s.Node, s.Instance).Scan(&lastSeq); e != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	if s.Seq <= lastSeq {
+		fail(w, 409, "sequence regression")
+		return
+	}
+	var latestInstance string
+	var latestSeq uint64
+	e = tx.QueryRow("SELECT at,instance,seq FROM node_latest WHERE node=?", s.Node).Scan(&newest, &latestInstance, &latestSeq)
 	if e != nil && e != sql.ErrNoRows {
 		fail(w, 503, "storage unavailable")
 		return
 	}
-	if e==nil && latestInstance==s.Instance && s.Seq<=latestSeq {fail(w,409,"sequence regression");return}
+	if e == nil && latestInstance == s.Instance && s.Seq <= latestSeq {
+		fail(w, 409, "sequence regression")
+		return
+	}
 	if e == nil && s.At <= newest {
 		fail(w, 409, "out of order sample")
 		return
@@ -302,14 +328,23 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "sample rate exceeded")
 		return
 	}
-	if _,e=tx.Exec("INSERT INTO samples(node,instance,seq,at,received,body) VALUES(?,?,?,?,?,?)",s.Node,s.Instance,s.Seq,s.At,time.Now().UnixMilli(),data);e!=nil{fail(w,503,"storage unavailable");return}
-	if e=recordHistory(tx,s.Node,s.Instance,s.Seq);e!=nil{fail(w,503,"storage unavailable");return}
-	now:=time.Now()
-	if e=syncAlerts(tx,s.Node,stateAt(now,min(now.UnixMilli(),s.At)),&s,now);e!=nil||tx.Commit()!=nil{fail(w,503,"storage unavailable");return}
+	if _, e = tx.Exec("INSERT INTO samples(node,instance,seq,at,received,body) VALUES(?,?,?,?,?,?)", s.Node, s.Instance, s.Seq, s.At, time.Now().UnixMilli(), data); e != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	if e = recordHistory(tx, s.Node, s.Instance, s.Seq); e != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	now := time.Now()
+	if e = syncAlerts(tx, s.Node, stateAt(now, min(now.UnixMilli(), s.At)), &s, now); e != nil || tx.Commit() != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
 	j(w, 200, map[string]bool{"ok": true})
 }
-func state(at int64) string {return stateAt(time.Now(),at)}
-func stateAt(now time.Time,at int64) string {
+func state(at int64) string { return stateAt(time.Now(), at) }
+func stateAt(now time.Time, at int64) string {
 	if at == 0 {
 		return "never seen"
 	}
@@ -339,10 +374,12 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "storage unavailable")
 			return
 		}
-		freshAt:=v.Received
-		if v.Sample!=nil && v.Sample.At<freshAt {freshAt=v.Sample.At}
+		freshAt := v.Received
+		if v.Sample != nil && v.Sample.At < freshAt {
+			freshAt = v.Sample.At
+		}
 		v.State = state(freshAt)
-		v.Alerts=conditions(v.State,v.Sample)
+		v.Alerts = conditions(v.State, v.Sample)
 		out = append(out, v)
 	}
 	j(w, 200, out)
@@ -389,16 +426,22 @@ func (h *Hub) handler() http.Handler {
 	m.HandleFunc("GET /api/v1/nodes", h.auth(h.list))
 	m.HandleFunc("GET /api/v1/nodes/{id}/history", h.auth(h.history))
 	m.HandleFunc("GET /api/v1/events", h.auth(h.events))
-	m.HandleFunc("GET /api/v1/alerts",h.auth(h.alertHistory))
-	m.HandleFunc("POST /api/v1/alerts/{id}/ack",h.auth(h.ackAlert))
+	m.HandleFunc("GET /api/v1/alerts", h.auth(h.alertHistory))
+	m.HandleFunc("POST /api/v1/alerts/{id}/ack", h.auth(h.ackAlert))
 	m.HandleFunc("POST /api/v1/nodes/{id}/console", h.auth(h.issueTicket))
 	m.HandleFunc("GET /api/v1/console", h.auth(h.console))
-	if h.cfg.Web!="" {
-		static:=http.FileServer(http.Dir(h.cfg.Web))
-		m.HandleFunc("GET /",func(w http.ResponseWriter,r *http.Request){
-		 if r.URL.Path=="/" {http.ServeFile(w,r,h.cfg.Web+"/index.html");return}
-		 if !strings.HasPrefix(r.URL.Path,"/assets/")||strings.HasSuffix(r.URL.Path,"/"){http.NotFound(w,r);return}
-		 static.ServeHTTP(w,r)
+	if h.cfg.Web != "" {
+		static := http.FileServer(http.Dir(h.cfg.Web))
+		m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				http.ServeFile(w, r, h.cfg.Web+"/index.html")
+				return
+			}
+			if !strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasSuffix(r.URL.Path, "/") {
+				http.NotFound(w, r)
+				return
+			}
+			static.ServeHTTP(w, r)
 		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -434,7 +477,14 @@ func main() {
 			}
 		}
 	}()
-	go func(){for{if e:=h.refreshAlerts(time.Now());e!=nil{log.Print("alert refresh failed")};time.Sleep(15*time.Second)}}()
+	go func() {
+		for {
+			if e := h.refreshAlerts(time.Now()); e != nil {
+				log.Print("alert refresh failed")
+			}
+			time.Sleep(15 * time.Second)
+		}
+	}()
 	srv := http.Server{Addr: c.Listen, Handler: h.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	log.Print(fmt.Sprintf("lab hub listening on %s", c.Listen))
 	log.Fatal(srv.ListenAndServeTLS(c.Cert, c.Key))
