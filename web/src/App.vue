@@ -136,7 +136,7 @@ async function connect(){
   terminal.onData(data=>{if(ws===socket&&consoleState.value==='Connected'&&socket.readyState===WebSocket.OPEN&&socket.bufferedAmount<65536)socket.send(new TextEncoder().encode(data))})
   terminal.onResize(sendSize)
  }catch(e:any){if(attempt===consoleEpoch){consoleState.value='Connection error';consoleError.value=e.message}}
- finally{consoleToken.value='';consoleBusy.value=false}
+ finally{consolePassword.value='';consoleBusy.value=false}
 }
 onMounted(async()=>{try{const saved=localStorage.getItem('madn-arm-theme');if(saved==='light'||saved==='dark')theme.value=saved}catch{}applyTheme();try{role.value=(await api('me')).role;await refresh()}catch{}finally{booting.value=false}timer=setInterval(refresh,5000)})
 onUnmounted(()=>{clearInterval(timer);closeConsole()})
