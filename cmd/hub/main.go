@@ -141,6 +141,8 @@ func newHub(c Config) (*Hub, error) {
  CREATE INDEX IF NOT EXISTS sample_time ON samples(node,at DESC);
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,actor TEXT NOT NULL,kind TEXT NOT NULL,node TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS mfa_steps(secret_id TEXT PRIMARY KEY,last_step INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY,node TEXT NOT NULL,code TEXT NOT NULL,severity TEXT NOT NULL,message TEXT NOT NULL,opened INTEGER NOT NULL,updated INTEGER NOT NULL,resolved INTEGER,ack_at INTEGER);
+ CREATE UNIQUE INDEX IF NOT EXISTS one_active_alert ON alerts(node,code) WHERE resolved IS NULL;
  `); e != nil {
 		db.Close()
 		return nil, e
@@ -285,11 +287,13 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 	var lastSeq uint64
 	if e=tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM samples WHERE node=? AND instance=?",s.Node,s.Instance).Scan(&lastSeq);e!=nil{fail(w,503,"storage unavailable");return}
 	if s.Seq<=lastSeq{fail(w,409,"sequence regression");return}
-	e = tx.QueryRow("SELECT at FROM node_latest WHERE node=?", s.Node).Scan(&newest)
+	var latestInstance string;var latestSeq uint64
+	e = tx.QueryRow("SELECT at,instance,seq FROM node_latest WHERE node=?", s.Node).Scan(&newest,&latestInstance,&latestSeq)
 	if e != nil && e != sql.ErrNoRows {
 		fail(w, 503, "storage unavailable")
 		return
 	}
+	if e==nil && latestInstance==s.Instance && s.Seq<=latestSeq {fail(w,409,"sequence regression");return}
 	if e == nil && s.At <= newest {
 		fail(w, 409, "out of order sample")
 		return
@@ -299,14 +303,17 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _,e=tx.Exec("INSERT INTO samples(node,instance,seq,at,received,body) VALUES(?,?,?,?,?,?)",s.Node,s.Instance,s.Seq,s.At,time.Now().UnixMilli(),data);e!=nil{fail(w,503,"storage unavailable");return}
-	if e=recordHistory(tx,s.Node,s.Instance,s.Seq);e!=nil||tx.Commit()!=nil{fail(w,503,"storage unavailable");return}
+	if e=recordHistory(tx,s.Node,s.Instance,s.Seq);e!=nil{fail(w,503,"storage unavailable");return}
+	now:=time.Now()
+	if e=syncAlerts(tx,s.Node,stateAt(now,min(now.UnixMilli(),s.At)),&s,now);e!=nil||tx.Commit()!=nil{fail(w,503,"storage unavailable");return}
 	j(w, 200, map[string]bool{"ok": true})
 }
-func state(at int64) string {
+func state(at int64) string {return stateAt(time.Now(),at)}
+func stateAt(now time.Time,at int64) string {
 	if at == 0 {
 		return "never seen"
 	}
-	age := time.Now().UnixMilli() - at
+	age := now.UnixMilli() - at
 	if age <= 15000 {
 		return "fresh"
 	}
@@ -382,6 +389,8 @@ func (h *Hub) handler() http.Handler {
 	m.HandleFunc("GET /api/v1/nodes", h.auth(h.list))
 	m.HandleFunc("GET /api/v1/nodes/{id}/history", h.auth(h.history))
 	m.HandleFunc("GET /api/v1/events", h.auth(h.events))
+	m.HandleFunc("GET /api/v1/alerts",h.auth(h.alertHistory))
+	m.HandleFunc("POST /api/v1/alerts/{id}/ack",h.auth(h.ackAlert))
 	m.HandleFunc("POST /api/v1/nodes/{id}/console", h.auth(h.issueTicket))
 	m.HandleFunc("GET /api/v1/console", h.auth(h.console))
 	if h.cfg.Web!="" {
@@ -425,6 +434,7 @@ func main() {
 			}
 		}
 	}()
+	go func(){for{if e:=h.refreshAlerts(time.Now());e!=nil{log.Print("alert refresh failed")};time.Sleep(15*time.Second)}}()
 	srv := http.Server{Addr: c.Listen, Handler: h.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	log.Print(fmt.Sprintf("lab hub listening on %s", c.Listen))
 	log.Fatal(srv.ListenAndServeTLS(c.Cert, c.Key))

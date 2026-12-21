@@ -72,6 +72,7 @@ func(h *Hub)pruneHistory(now time.Time)error{
  tx,e:=h.db.Begin();if e!=nil{return e};defer tx.Rollback()
  if _,e=tx.Exec("DELETE FROM samples WHERE at<?",now.Add(-7*day).UnixMilli());e!=nil{return e}
  if _,e=tx.Exec("DELETE FROM metric_rollups WHERE (step=? AND bucket<?) OR (step=? AND bucket<?)",minuteMs,now.Add(-90*day).UnixMilli()/minuteMs*minuteMs,hourMs,now.Add(-365*day).UnixMilli()/hourMs*hourMs);e!=nil{return e}
+ if _,e=tx.Exec("DELETE FROM alerts WHERE resolved IS NOT NULL AND resolved<?",now.Add(-365*day).UnixMilli());e!=nil{return e}
  // node_latest is intentionally retained, so a long-offline node stays offline rather than 'never seen'.
  return tx.Commit()
 }

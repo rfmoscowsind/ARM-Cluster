@@ -16,3 +16,6 @@ Optional admin TOTP can be configured using a dedicated base32 authenticator sec
 
 ### Durable history extension
 Raw samples (7 days), minute aggregates (90 days) and hourly aggregates (365 days) are written atomically, with non-null counts and sums per metric. The migration backfills existing raw samples once; raw pruning never discards the last known node state. Long ranges use weighted bucket averages with explicit sample counts and no fake interpolation. The initial bucket may start up to one bucket before the requested duration. Current history includes 1h/24h/7d/30d/90d/1y. A disposable SQLite WAL database backup/restore test verifies integrity and retained aggregates. Durable min/max, operational off-LXC backup scheduling and persistent alert acknowledgment remain future gates.
+
+### Alert lifecycle
+Active conditions are persisted and deduplicated by node and condition code. Acknowledgment is admin-only and does not resolve an alert; severity changes require renewed acknowledgment. Missing measurements do not imply recovery. A periodic check detects stale/offline telemetry even without new samples. Resolved alerts are retained for one year. Thresholds are intentionally simple instantaneous lab thresholds, not yet calibrated production alert policy.
