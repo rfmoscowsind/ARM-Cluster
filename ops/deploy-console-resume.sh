@@ -136,6 +136,6 @@ for i in $(seq 1 45); do
 done
 [ "$FRESH" = "4" ] || die "only $FRESH telemetry nodes are fresh"
 NEW_RESTARTS=$(systemctl show -p NRestarts --value madn-arm-manager.service)
-printf 'DEPLOY_PASS commit=%s backup=%s old_pid=%s new_pid=%s restarts_before=%s restarts_after=%s fresh_nodes=%s\\n' "$COMMIT" "$BACKUP" "$OLD_PID" "$NEW_PID" "$OLD_RESTARTS" "$NEW_RESTARTS"
-printf 'INDEX=%s\\nJS=%s\\nBINARY=%s\\n' "$(fetch \"\" | sha256sum | awk '{print $1}')" "$(fetch \"assets/$NEW_JS\" | sha256sum | awk '{print $1}')" "$(sha256 \"$LIVE_BIN\")"
+printf 'DEPLOY_PASS commit=%s backup=%s old_pid=%s new_pid=%s restarts_before=%s restarts_after=%s fresh_nodes=%s\n' "$COMMIT" "$BACKUP" "$OLD_PID" "$NEW_PID" "$OLD_RESTARTS" "$NEW_RESTARTS" "$FRESH"
+printf 'INDEX=%s\nJS=%s\nBINARY=%s\n' "$(fetch "" | sha256sum | awk '{print $1}')" "$(fetch "assets/$NEW_JS" | sha256sum | awk '{print $1}')" "$(sha256 "$LIVE_BIN")"
 COMPLETE=1
