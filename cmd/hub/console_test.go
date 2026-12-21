@@ -131,17 +131,17 @@ func TestConsoleMockRoundTripAndResume(t *testing.T) {
 	cookie:=login.Result().Cookies()[0]
 	bad:=http.Header{"Origin":[]string{"https://invalid.example"},"Cookie":[]string{cookie.Name+"="+cookie.Value}}
 	wsURL:="ws"+strings.TrimPrefix(server.URL,"http")+"/api/v1/console"
-	if ws,resp,err:=websocket.DefaultDialer.Dial(wsURL,bad);err==nil{ws.Close();t.Fatal("wrong origin accepted")}else if resp==nil||resp.StatusCode!=403{t.Fatal("wrong origin status")}
+	if badWS,resp,err:=websocket.DefaultDialer.Dial(wsURL,bad);err==nil{badWS.Close();t.Fatal("wrong origin accepted")}else if resp==nil||resp.StatusCode!=403{t.Fatal("wrong origin status")}
 	firstResp:=request(h,"POST","/api/v1/nodes/node1/console",map[string]string{"token":"synthetic-admin"},"",cookie,h.cfg.Origin)
 	var first struct{Ticket string `json:"ticket"`;SessionID string `json:"session_id"`}
 	if firstResp.Code!=200||json.Unmarshal(firstResp.Body.Bytes(),&first)!=nil||first.Ticket==""||first.SessionID==""{t.Fatal("initial ticket",firstResp.Code,firstResp.Body.String())}
 	ws:=consoleWS(t,server,cookie,first.Ticket)
 	readConsoleContains(t,ws,"mock-ready")
-	if err=ws.WriteMessage(websocket.BinaryMessage,[]byte("synthetic-echo
-"));err!=nil{t.Fatal(err)}
+	if e=ws.WriteMessage(websocket.BinaryMessage,[]byte("synthetic-echo
+"));e!=nil{t.Fatal(e)}
 	readConsoleContains(t,ws,"synthetic-echo
 ")
-	if err=ws.WriteJSON(map[string]any{"type":"resize","rows":30,"cols":100});err!=nil{t.Fatal(err)}
+	if e=ws.WriteJSON(map[string]any{"type":"resize","rows":30,"cols":100});e!=nil{t.Fatal(e)}
 	select{case <-resize:case <-time.After(3*time.Second):t.Fatal("resize not forwarded")}
 	_ = ws.Close()
 	time.Sleep(100*time.Millisecond)
@@ -152,8 +152,8 @@ func TestConsoleMockRoundTripAndResume(t *testing.T) {
 	ws2:=consoleWS(t,server,cookie,resumed.Ticket)
 	readConsoleContains(t,ws2,"synthetic-echo
 ")
-	if err=ws2.WriteMessage(websocket.BinaryMessage,[]byte("after-resume
-"));err!=nil{t.Fatal(err)}
+	if e=ws2.WriteMessage(websocket.BinaryMessage,[]byte("after-resume
+"));e!=nil{t.Fatal(e)}
 	readConsoleContains(t,ws2,"after-resume
 ")
 	if w:=request(h,"POST","/api/v1/console/"+first.SessionID+"/end",map[string]any{},"",cookie,h.cfg.Origin);w.Code!=200{t.Fatal("end",w.Code,w.Body.String())}
