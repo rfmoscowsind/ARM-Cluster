@@ -17,6 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -70,6 +71,7 @@ type NodeView struct {
 	Received int64            `json:"received"`
 	Sample   *protocol.Sample `json:"sample"`
 	Console  bool             `json:"console"`
+	Alerts []Condition `json:"alerts"`
 }
 
 func digest(v string) string { x := sha256.Sum256([]byte(v)); return hex.EncodeToString(x[:]) }
@@ -103,14 +105,17 @@ func decode(w http.ResponseWriter, r *http.Request, d any) error {
 	}
 	return nil
 }
+func validHash(s string)bool{b,e:=hex.DecodeString(s);return e==nil&&len(b)==32&&s==strings.ToLower(s)}
 func newHub(c Config) (*Hub, error) {
-	if !strings.HasPrefix(c.Origin, "https://") || len(c.AdminHash) != 64 || len(c.Nodes) == 0 || len(c.Nodes) > 64 {
+	u,e:=url.Parse(c.Origin)
+	if e!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil||u.Path!=""||u.RawQuery!=""||u.Fragment!=""||!validHash(c.AdminHash)||(c.ViewerHash!=""&&(!validHash(c.ViewerHash)||c.ViewerHash==c.AdminHash))||len(c.Nodes)==0||len(c.Nodes)>64||c.DB=="" {
 		return nil, errors.New("invalid config")
 	}
 	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, active: make(chan struct{}, 4)}
+	addresses,hashes:=map[string]bool{},map[string]bool{c.AdminHash:true,c.ViewerHash:true}
 	for _, n := range c.Nodes {
 		ip := net.ParseIP(n.Address)
-		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || len(n.TokenHash) != 64 || n.Name == "" {
+		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name)>128 || addresses[ip.String()] || hashes[n.TokenHash] {
 			return nil, errors.New("invalid node")
 		}
 		if _, ok := h.nodes[n.ID]; ok {
@@ -119,6 +124,7 @@ func newHub(c Config) (*Hub, error) {
 		if n.SSHUser == "root" {
 			return nil, errors.New("root console disabled in lab")
 		}
+		addresses[ip.String()]=true;hashes[n.TokenHash]=true
 		h.nodes[n.ID] = n
 	}
 	db, e := sql.Open("sqlite", c.DB)
@@ -269,6 +275,9 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var newest int64
+	var lastSeq uint64
+	if e=tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM samples WHERE node=? AND instance=?",s.Node,s.Instance).Scan(&lastSeq);e!=nil{fail(w,503,"storage unavailable");return}
+	if s.Seq<=lastSeq{fail(w,409,"sequence regression");return}
 	e = tx.QueryRow("SELECT at FROM samples WHERE node=? ORDER BY at DESC LIMIT 1", s.Node).Scan(&newest)
 	if e != nil && e != sql.ErrNoRows {
 		fail(w, 503, "storage unavailable")
@@ -318,49 +327,39 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "storage unavailable")
 			return
 		}
-		v.State = state(v.Received)
+		freshAt:=v.Received
+		if v.Sample!=nil && v.Sample.At<freshAt {freshAt=v.Sample.At}
+		v.State = state(freshAt)
+		v.Alerts=conditions(v.State,v.Sample)
 		out = append(out, v)
 	}
 	j(w, 200, out)
 }
-func (h *Hub) history(w http.ResponseWriter, r *http.Request) {
-	node := r.PathValue("id")
-	if _, ok := h.nodes[node]; !ok {
-		fail(w, 404, "node not found")
-		return
-	}
-	dur := time.Hour
-	switch r.URL.Query().Get("range") {
-	case "24h":
-		dur = 24 * time.Hour
-	case "7d":
-		dur = 7 * 24 * time.Hour
-	}
-	// shortcut: limit raw history to the latest 720 samples; implement rollups before long-range history is released.
-	rows, e := h.db.Query("SELECT body FROM samples WHERE node=? AND at>=? ORDER BY at DESC LIMIT 720", node, time.Now().Add(-dur).UnixMilli())
-	if e != nil {
-		fail(w, 503, "storage unavailable")
-		return
-	}
-	defer rows.Close()
-	out := []protocol.Sample{}
-	for rows.Next() {
-		var b []byte
-		var s protocol.Sample
-		if rows.Scan(&b) != nil || json.Unmarshal(b, &s) != nil {
-			fail(w, 500, "invalid history")
-			return
-		}
-		out = append(out, s)
-	}
-	if rows.Err() != nil {
-		fail(w, 503, "storage unavailable")
-		return
-	}
-	for i, k := 0, len(out)-1; i < k; i, k = i+1, k-1 {
-		out[i], out[k] = out[k], out[i]
-	}
-	j(w, 200, out)
+func (h *Hub) history(w http.ResponseWriter,r *http.Request){
+ node:=r.PathValue("id");if _,ok:=h.nodes[node];!ok{fail(w,404,"node not found");return}
+ dur,step:=time.Hour,int64(5000)
+ switch r.URL.Query().Get("range"){case "","1h":case "24h":dur,step=24*time.Hour,60000;case "7d":dur,step=7*24*time.Hour,600000;default:fail(w,400,"invalid range");return}
+ end:=time.Now().UnixMilli();start:=end-dur.Milliseconds()
+ // shortcut: aggregate bounded seven-day raw history on read; durable long-term rollups are a separate release gate.
+ rows,e:=h.db.Query(`SELECT (at / ?) * ? AS bucket,
+ AVG(json_extract(CAST(body AS TEXT),'$.cpu')),
+ AVG(100.0 * json_extract(CAST(body AS TEXT),'$.ram_used') / NULLIF(json_extract(CAST(body AS TEXT),'$.ram_total'),0)),
+ AVG(json_extract(CAST(body AS TEXT),'$.rx')),
+ AVG(json_extract(CAST(body AS TEXT),'$.tx')),COUNT(*)
+ FROM samples WHERE node=? AND at>=? AND at<=? GROUP BY bucket ORDER BY bucket`,step,step,node,start,end)
+ if e!=nil{fail(w,503,"history unavailable");return};defer rows.Close()
+ out:=[]HistoryPoint{}
+ for rows.Next(){var p HistoryPoint;if e=rows.Scan(&p.At,&p.CPU,&p.RAM,&p.RX,&p.TX,&p.Count);e!=nil{fail(w,500,"invalid history");return};out=append(out,p)}
+ if rows.Err()!=nil{fail(w,503,"history unavailable");return}
+ j(w,200,map[string]any{"start":start,"end":end,"step":step,"points":out})
+}
+type HistoryPoint struct{
+ At int64 `json:"at"`
+ CPU *float64 `json:"cpu"`
+ RAM *float64 `json:"ram"`
+ RX *float64 `json:"rx"`
+ TX *float64 `json:"tx"`
+ Count int `json:"count"`
 }
 func (h *Hub) events(w http.ResponseWriter, r *http.Request) {
 	rows, e := h.db.Query("SELECT at,actor,kind,node FROM events ORDER BY id DESC LIMIT 100")
@@ -406,7 +405,14 @@ func (h *Hub) handler() http.Handler {
 	m.HandleFunc("GET /api/v1/events", h.auth(h.events))
 	m.HandleFunc("POST /api/v1/nodes/{id}/console", h.auth(h.issueTicket))
 	m.HandleFunc("GET /api/v1/console", h.auth(h.console))
-	m.Handle("GET /", http.FileServer(http.Dir(h.cfg.Web)))
+	if h.cfg.Web!="" {
+		static:=http.FileServer(http.Dir(h.cfg.Web))
+		m.HandleFunc("GET /",func(w http.ResponseWriter,r *http.Request){
+		 if r.URL.Path=="/" {http.ServeFile(w,r,h.cfg.Web+"/index.html");return}
+		 if !strings.HasPrefix(r.URL.Path,"/assets/")||strings.HasSuffix(r.URL.Path,"/"){http.NotFound(w,r);return}
+		 static.ServeHTTP(w,r)
+		})
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")

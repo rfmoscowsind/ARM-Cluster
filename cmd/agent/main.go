@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -15,6 +16,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"regexp"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -33,6 +36,8 @@ type counters struct {
 	total, idle, rx, tx uint64
 	cpuOK, netOK        bool
 	at                  time.Time
+	services map[string]string
+	servicesAt int64
 }
 
 func read(p string) string {
@@ -92,6 +97,27 @@ func sampleNet(s string) (uint64, uint64, bool) {
 	}
 	return rx, tx, ok
 }
+var mmcName=regexp.MustCompile("^mmcblk[0-9]+$")
+func serviceStates() map[string]string {
+	ctx,cancel:=context.WithTimeout(context.Background(),2*time.Second);defer cancel()
+	names:=[]string{"ssh.service","NetworkManager.service","chrony.service","dns-server.service","madn-arm-agent.service"}
+	args:=append([]string{"show","--no-pager","--property=Id,LoadState,ActiveState"},names...)
+	out,err:=exec.CommandContext(ctx,"systemctl",args...).Output()
+	if err!=nil || len(out)>65536{return nil}
+	return parseServices(string(out))
+}
+func parseServices(raw string) map[string]string{
+	out:=map[string]string{}
+	for _,block:=range strings.Split(strings.TrimSpace(raw),"\n\n"){
+	 v:=map[string]string{}
+	 for _,line:=range strings.Split(block,"\n"){k,x,ok:=strings.Cut(line,"=");if ok{v[k]=x}}
+	 if !protocol.ServiceName.MatchString(v["Id"]){continue}
+	 state:=v["ActiveState"];if v["LoadState"]=="not-found"{state="not-found"}
+	 switch state {case "active","inactive","failed","activating","deactivating","reloading","maintenance","not-found":default:state="unknown"}
+	 out[v["Id"]]=state
+	}
+	return out
+}
 func collect(node, instance string, seq uint64, prev counters) (protocol.Sample, counters) {
 	now := time.Now()
 	s := protocol.Sample{Node: node, Instance: instance, Seq: seq, At: now.UnixMilli(), Arch: runtime.GOARCH, Cores: runtime.NumCPU(), Kernel: read("/proc/sys/kernel/osrelease")}
@@ -147,13 +173,16 @@ func collect(node, instance string, seq uint64, prev counters) (protocol.Sample,
 	}
 	paths, _ := filepath.Glob("/sys/block/mmcblk*/device")
 	for _, p := range paths {
-		if read(filepath.Join(p, "type")) == "MMC" {
+		if mmcName.MatchString(filepath.Base(filepath.Dir(p))) && read(filepath.Join(p, "type")) == "MMC" {
 			s.EMMC = read(filepath.Join(p, "name"))
 			s.Lifetime = read(filepath.Join(p, "life_time"))
 			s.PreEOL = read(filepath.Join(p, "pre_eol_info"))
 			break
 		}
 	}
+	cur.services,cur.servicesAt=prev.services,prev.servicesAt
+	if cur.servicesAt==0 || s.At-cur.servicesAt>=30000 || s.At<cur.servicesAt {cur.services=serviceStates();cur.servicesAt=s.At}
+	s.Services,s.ServicesAt=cur.services,cur.servicesAt
 	return s, cur
 }
 func main() {
@@ -175,8 +204,9 @@ func main() {
 	if err != nil || pool == nil {
 		pool = x509.NewCertPool()
 	}
-	if cfg.CAFile != "" && !pool.AppendCertsFromPEM([]byte(read(cfg.CAFile))) {
-		log.Fatal("invalid CA")
+	if cfg.CAFile != "" {
+		pool=x509.NewCertPool()
+		if !pool.AppendCertsFromPEM([]byte(read(cfg.CAFile))){log.Fatal("invalid CA")}
 	}
 	client := &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pool}, MaxIdleConns: 2, IdleConnTimeout: 30 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var rnd [16]byte

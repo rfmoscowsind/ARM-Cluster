@@ -9,6 +9,17 @@ import (
 
 var ID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
 var Instance = regexp.MustCompile("^[a-f0-9]{32}$")
+var ServiceName=regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,96}\.servicepackage protocol
+
+import (
+	"errors"
+	"math"
+	"regexp"
+	"time"
+)
+
+var ID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
+)
 
 type Sample struct {
 	Node      string   `json:"node"`
@@ -34,6 +45,8 @@ type Sample struct {
 	EMMC      string   `json:"emmc"`
 	Lifetime  string   `json:"lifetime"`
 	PreEOL    string   `json:"pre_eol"`
+	Services map[string]string `json:"services,omitempty"`
+	ServicesAt int64 `json:"services_at,omitempty"`
 }
 
 func (s Sample) Validate(now time.Time) error {
@@ -45,6 +58,11 @@ func (s Sample) Validate(now time.Time) error {
 	}
 	if s.Cores < 1 || s.Cores > 4096 || s.RAMTotal == 0 || s.RAMUsed > s.RAMTotal || s.SwapUsed > s.SwapTotal || s.DiskUsed > s.DiskTotal || len(s.Host) > 255 || len(s.Kernel) > 255 || len(s.Arch) > 32 || len(s.EMMC) > 64 || len(s.Lifetime) > 32 || len(s.PreEOL) > 16 {
 		return errors.New("invalid measurements")
+	}
+	if len(s.Services)>32 || (len(s.Services)>0 && (s.ServicesAt<=0 || s.ServicesAt>s.At || s.At-s.ServicesAt>120000)){return errors.New("invalid service snapshot")}
+	for name,status:=range s.Services {
+	 if !ServiceName.MatchString(name){return errors.New("invalid service name")}
+	 switch status {case "active","inactive","failed","activating","deactivating","reloading","unknown","not-found","maintenance": default:return errors.New("invalid service state")}
 	}
 	for _, r := range []struct {
 		p        *float64
