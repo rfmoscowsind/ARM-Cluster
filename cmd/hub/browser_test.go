@@ -61,8 +61,11 @@ func TestBrowserQA(t *testing.T) {
 	defer server.Close()
 	h.cfg.Origin = server.URL
 	now := time.Now().Add(-2 * time.Second).UnixMilli()
-	cpu, temp, rx, tx, up, load := 12.5, 48.0, 8400000.0, 2700000.0, 93741.0, 0.24
-	s := protocol.Sample{Node: "node1", Instance: "00112233445566778899aabbccddeeff", Seq: 1, At: now, Host: "synthetic-arm-01", Arch: "aarch64", Kernel: "6.1.137-ophub", Cores: 4, RAMTotal: 805306368, RAMUsed: 402653184, CPU: &cpu, Temp: &temp, RX: &rx, TX: &tx, Uptime: &up, Load: &load, DiskTotal: 7000000000, DiskUsed: 6790000000, EMMC: "synthetic-emmc", Lifetime: "0x0b 0x0b", PreEOL: "0x01", Services: map[string]string{"ssh.service": "active", "chrony.service": "active", "NetworkManager.service": "active"}, ServicesAt: now}
+	cpu, temp, rx, tx, up, load, load5, load15 := 12.5, 48.0, 8400000.0, 2700000.0, 93741.0, 0.24, 0.18, 0.12
+	processesRunning, processesTotal := uint64(2), uint64(123)
+	cpuFreq, cpuMaxFreq := uint64(1512000000), uint64(1512000000)
+	diskRead, diskWrite := 524288.0, 262144.0
+	s := protocol.Sample{Node: "node1", Instance: "00112233445566778899aabbccddeeff", Seq: 1, At: now, Host: "synthetic-arm-01", Arch: "aarch64", Kernel: "6.1.137-ophub", Cores: 4, RAMTotal: 805306368, RAMUsed: 402653184, CPU: &cpu, Temp: &temp, RX: &rx, TX: &tx, Uptime: &up, Load: &load, Load5: &load5, Load15: &load15, ProcessesRunning: &processesRunning, ProcessesTotal: &processesTotal, CPUFreqHz: &cpuFreq, CPUMaxFreqHz: &cpuMaxFreq, CPUGovernor: "performance", DiskReadBps: &diskRead, DiskWriteBps: &diskWrite, Cooling: []protocol.CoolingDevice{{Name:"cooling_device0",Type:"cpufreq-cpu0",Current:0,Max:6},{Name:"cooling_device1",Type:"devfreq-d00c0000.gpu",Current:0,Max:6}}, DiskTotal: 7000000000, DiskUsed: 6790000000, EMMC: "synthetic-emmc", Lifetime: "0x0b 0x0b", PreEOL: "0x01", Services: map[string]string{"ssh.service": "active", "chrony.service": "active", "NetworkManager.service": "active"}, ServicesAt: now}
 	for i := 0; i < 180; i++ {
 		if i >= 65 && i < 85 {
 			continue
