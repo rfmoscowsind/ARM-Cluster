@@ -1,6 +1,15 @@
 <script setup lang="ts">
 defineProps<{name:string}>()
 const paths:Record<string,string[]>={
+ folder:['M3 6h7l2 2h9v11H3z'],
+ disk:['M4 5h16v14H4z','M7 8h10 M7 12h10 M7 16h4'],
+ temperature:['M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0z','M12 11v6'],
+ sun:['M12 3v2 M12 19v2 M3 12h2 M19 12h2 M5.64 5.64l1.42 1.42 M16.94 16.94l1.42 1.42 M18.36 5.64l-1.42 1.42 M7.06 16.94l-1.42 1.42','M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z'],
+ moon:['M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5z'],
+ activity:['M3 12h4l3-8 4 16 3-8h4'],
+ server:['M4 4h16v6H4z M4 14h16v6H4z','M7 7h.01 M7 17h.01 M11 7h6 M11 17h6'],
+ dashboard:['M4 19a8 8 0 1 1 16 0','M12 12l4-4 M12 19v-1'],
+ info:['M12 11v6 M12 7h.01','M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z'],
  cluster:['M3 4h18v7H3z M3 13h18v7H3z','M7 7.5h.01 M7 16.5h.01 M11 7.5h6 M11 16.5h6'],
  node:['M4 6h16v12H4z','M7 9h.01 M7 15h.01 M10 9h7 M10 15h7 M10 18v3 M14 18v3'],
  search:['M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z','m15.5 15.5 5 5'],

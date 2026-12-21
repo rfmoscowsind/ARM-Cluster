@@ -2,7 +2,7 @@
 import {computed, ref, watch, onUnmounted} from 'vue'
 type Point={at:number;count:number;cpu:number|null;ram:number|null;rx:number|null;tx:number|null}
 const props=defineProps<{points:Point[];start:number;end:number;step:number;network?:boolean;loading:boolean}>()
-const series=computed(()=>props.network?[{key:'rx' as const,label:'Receive',color:'#245fa2'},{key:'tx' as const,label:'Transmit',color:'#30836d'}]:[{key:'cpu' as const,label:'CPU',color:'#245fa2'},{key:'ram' as const,label:'Memory',color:'#30836d'}])
+const series=computed(()=>props.network?[{key:'rx' as const,label:'Receive',color:'#245fa2'},{key:'tx' as const,label:'Transmit',color:'#30836d'}]:[{key:'cpu' as const,label:'CPU',color:'var(--chart-cpu)'},{key:'ram' as const,label:'Memory',color:'var(--chart-ram)'}])
 const hovered=ref<number|null>(null)
 const active=computed(()=>hovered.value===null?props.points.at(-1):props.points[hovered.value])
 const svgEl=ref<SVGSVGElement|null>(null),width=ref(780)
@@ -61,7 +61,7 @@ function move(by:number){
    <g v-for="i in 5" :key="i"><line :x1="left" :x2="right" :y1="28+(i-1)*45" :y2="28+(i-1)*45" class="chart-grid"/><text :x="left-8" :y="32+(i-1)*45" text-anchor="end">{{Number((ceiling*(5-i)/4).toPrecision(3))}}</text></g>
    <g v-for="i in ticks" :key="i"><line :x1="left+(i-1)*plotWidth/(ticks-1)" :x2="left+(i-1)*plotWidth/(ticks-1)" y1="28" y2="208" class="chart-grid vertical"/><text :x="left+(i-1)*plotWidth/(ticks-1)" y="232" :text-anchor="i===1?'start':i===ticks?'end':'middle'">{{timeLabel(start+(i-1)*(end-start)/(ticks-1))}}</text></g>
    <g v-for="s in plots" :key="s.key"><path :d="s.path" :stroke="s.color" fill="none" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linecap="round"/><circle v-for="(dot,i) in s.dots.filter(d=>d.isolated)" :key="i" :cx="dot.x" :cy="dot.y" r="2.5" :fill="s.color"/></g>
-   <g v-if="active"><line :x1="x(active.at)" :x2="x(active.at)" y1="28" y2="208" stroke="#98a3af" stroke-dasharray="3 4"/><template v-for="s in series" :key="s.key"><circle v-if="value(active,s.key)!=null" :cx="x(active.at)" :cy="y(value(active,s.key)!)" r="3" :fill="s.color" stroke="#fff" stroke-width="1.5"/></template></g>
+   <g v-if="active"><line :x1="x(active.at)" :x2="x(active.at)" y1="28" y2="208" stroke="var(--chart-crosshair)" stroke-dasharray="3 4"/><template v-for="s in series" :key="s.key"><circle v-if="value(active,s.key)!=null" :cx="x(active.at)" :cy="y(value(active,s.key)!)" r="3" :fill="s.color" stroke="#fff" stroke-width="1.5"/></template></g>
   </svg>
   <div class="chart-readout">
    <div><small>{{hovered===null?'Latest bucket':'Selected bucket'}}</small><strong>{{active?new Date(active.at).toLocaleString():'—'}}</strong></div>
