@@ -143,7 +143,6 @@ async function connect(){
     consoleResumeAvailable.value=Boolean(result.session_id)
    }
    await nextTick()
-   console.log('CONSOLE_ATTACH_GUARD',JSON.stringify({attempt,consoleEpoch,terminal:!!terminalEl.value,selected:selected.value,node:n,view:view.value,role:role.value}))
    if(attempt!==consoleEpoch||!terminalEl.value||selected.value!==n||view.value!=='Console')return
    term?.dispose()
    const terminal=new Terminal({fontSize:13,fontFamily:'ui-monospace, SFMono-Regular, Consolas, monospace',rows:24,cols:80,theme:{background:'#19212a',foreground:'#e2e8ee',cursor:'#9cc9ff'},scrollback:3000})
@@ -183,6 +182,7 @@ onMounted(async()=>{
    }
   }catch{}
   await refresh()
+  booting.value=false
   if(view.value==='Console'&&selected.value&&savedConsoleSession(selected.value)){
    await nextTick()
    await connect()
