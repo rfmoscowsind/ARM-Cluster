@@ -5,6 +5,7 @@ import {FitAddon} from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import Icon from './Icon.vue'
 import HistoryChart from './HistoryChart.vue'
+import FleetDashboard from './FleetDashboard.vue'
 
 const views=['Summary','Console','System','Network','Storage','Services','Agent','Alerts']
 const datacenterViews=['Summary','Nodes','Alerts','Events']
@@ -86,7 +87,7 @@ function closeConsole(){
 function resetSession(){epoch++;closeConsole();clearConsoleSessions();consoleResumeAvailable.value=false;role.value='';nodes.value=[];history.value=[];clusterHistory.value=[];events.value=[];alertRows.value=[];selected.value='';view.value='Summary';range.value='1h';search.value='';treeOpen.value=false;clusterOpen.value=true;tasksOpen.value=false;firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;clusterHistoryAt=0;error.value='';password.value='';username.value='admin'}
 async function loadClusterHistory(e:number,source:any[]){
  const targets=source.filter(n=>n.state==='fresh'&&n.sample)
- if(!targets.length){clusterHistory.value=[];clusterHistoryAt=Date.now();return}
+ if(!targets.length){clusterHistory.value=[];clusterHistoryAt=Date.now();historyLoading.value=false;return}
  const result=await Promise.all(targets.map(async target=>({target,data:await api('nodes/'+target.id+'/history?range='+range.value)})))
  if(e!==epoch)return
  const maps=result.map(row=>new Map(row.data.points.map((p:any)=>[p.at,p])))
@@ -97,12 +98,24 @@ async function loadClusterHistory(e:number,source:any[]){
   const points=maps.map(m=>m.get(at) as any)
   const cpuReady=points.every(p=>p&&p.cpu!==null&&p.cpu!==undefined)
   const ramReady=points.every(p=>p&&p.ram!==null&&p.ram!==undefined)
+  const tempByNode:Record<string,number|null>={}
+  result.forEach((row,i)=>{tempByNode[row.target.id]=points[i]?.temp??null})
+  const freqValues=points.map(p=>p?.cpu_freq_hz).filter((v:any)=>typeof v==='number')
+  const readValues=points.map(p=>p?.disk_read_bps).filter((v:any)=>typeof v==='number')
+  const writeValues=points.map(p=>p?.disk_write_bps).filter((v:any)=>typeof v==='number')
+  const rxReady=points.every(p=>p&&p.rx!==null&&p.rx!==undefined)
+  const txReady=points.every(p=>p&&p.tx!==null&&p.tx!==undefined)
   return {at,count:points.reduce((v,p)=>v+(p?.count||0),0),
    cpu:cpuReady&&cores?result.reduce((v,row,i)=>v+(points[i].cpu*(row.target.sample?.cores||0)),0)/cores:null,
-   ram:ramReady&&memory?result.reduce((v,row,i)=>v+(points[i].ram*(row.target.sample?.ram_total||0)),0)/memory:null,rx:null,tx:null}
+   ram:ramReady&&memory?result.reduce((v,row,i)=>v+(points[i].ram*(row.target.sample?.ram_total||0)),0)/memory:null,
+   rx:rxReady?points.reduce((v,p)=>v+p.rx,0):null,tx:txReady?points.reduce((v,p)=>v+p.tx,0):null,
+   tempByNode,
+   cpu_freq_hz:freqValues.length?freqValues.reduce((a:number,b:number)=>a+b,0)/freqValues.length:null,
+   disk_read_bps:readValues.length?readValues.reduce((a:number,b:number)=>a+b,0):null,
+   disk_write_bps:writeValues.length?writeValues.reduce((a:number,b:number)=>a+b,0):null}
  })
  if(result[0]?.data){windowStart.value=result[0].data.start;windowEnd.value=result[0].data.end;bucketStep.value=result[0].data.step}
- clusterHistoryAt=Date.now()
+ clusterHistoryAt=Date.now();historyLoading.value=false
 }
 async function refresh(){
  if(!role.value||refreshEpoch===epoch)return
@@ -271,32 +284,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
    <div v-if="firstLoad" class="empty-panel" role="status">Loading infrastructure…</div>
    <template v-else-if="!selected">
     <template v-if="view==='Summary'">
-     <section class="panel resource-panel">
-      <div class="panel-head"><div><h2>Cluster resources</h2><small>Aggregate of fresh nodes · {{fresh.length}} / {{nodes.length}} reporting</small></div><span class="quiet">Last update {{shortTime(lastRefresh)}}</span></div>
-      <div class="resource-grid">
-       <div class="resource-item"><div class="resource-head"><Icon name="system"/><div><small>CPU</small><strong>{{fleetCores}} cores</strong></div><b>{{num(fleetCpu,'%')}}</b></div><div class="resource-sub">Weighted average utilization</div><div class="meter"><i :style="{width:(fleetCpu??0)+'%'}"></i></div></div>
-       <div class="resource-item"><div class="resource-head"><Icon name="storage"/><div><small>Memory</small><strong>{{bytes(fleetRam)}}</strong></div><b>{{pct(fleetRamUsed,fleetRam)}}</b></div><div class="resource-sub">{{bytes(fleetRamUsed)}} used · {{bytes(Math.max(0,fleetRam-fleetRamUsed))}} available</div><div class="meter"><i :style="{width:(ratio(fleetRamUsed,fleetRam)??0)+'%'}"></i></div></div>
-       <div class="resource-item"><div class="resource-head"><Icon name="disk"/><div><small>Root storage</small><strong>{{bytes(fleetDiskTotal)}}</strong></div><b>{{pct(fleetDiskUsed,fleetDiskTotal)}}</b></div><div class="resource-sub">{{bytes(fleetDiskUsed)}} used · {{bytes(Math.max(0,fleetDiskTotal-fleetDiskUsed))}} available</div><div class="meter"><i :style="{width:(ratio(fleetDiskUsed,fleetDiskTotal)??0)+'%'}"></i></div></div>
-       <div class="resource-item"><div class="resource-head"><Icon name="temperature"/><div><small>Temperature</small><strong>{{num(fleetTemp,' °C')}}</strong></div><b>{{fresh.length}} nodes</b></div><div class="resource-sub">Mean reported sensor temperature</div><div class="health-inline"><span class="text-good">{{fleetHealth.good}} normal</span><span class="text-warn">{{fleetHealth.warn}} warning</span><span class="text-bad">{{fleetHealth.bad}} critical</span></div></div>
-      </div>
-     </section>
-     <section class="panel hardware-panel"><div class="panel-head"><div><h2>Hardware telemetry</h2><small>Live readings reported by fresh Armbian agents · measured values only</small></div><span class="quiet">{{fresh.length}} nodes</span></div><div class="resource-grid"><div class="resource-item"><div class="resource-head"><Icon name="system"/><div><small>Average CPU frequency</small><strong>{{freq(fleetCpuFreq)}}</strong></div></div><div class="resource-sub">{{fleetFreqNodes}} / {{fresh.length}} nodes reporting</div></div><div class="resource-item"><div class="resource-head"><Icon name="disk"/><div><small>Disk I/O · aggregate</small><strong>{{ioRate(fleetDiskRead)}} read</strong></div></div><div class="resource-sub">{{ioRate(fleetDiskWrite)}} write · {{fleetDiskNodes}} nodes reporting</div></div><div class="resource-item"><div class="resource-head"><Icon name="agent"/><div><small>Cooling devices</small><strong>{{fleetCooling.active}} / {{fleetCooling.total}} active</strong></div></div><div class="resource-sub">Kernel cooling state · not a throttling counter</div></div><div class="resource-item"><div class="resource-head"><Icon name="system"/><div><small>Combined load average</small><strong>{{num(fleetLoad[0])}} / {{num(fleetLoad[1])}} / {{num(fleetLoad[2])}}</strong></div></div><div class="resource-sub">1 / 5 / 15 minutes · sum of fresh nodes</div></div></div></section>
-     <section class="panel history-panel"><div class="panel-head"><div><h2>Cluster utilization</h2><small>CPU and memory · weighted by reported node capacity</small></div><div class="ranges" aria-label="History range"><button v-for="r in ranges" :key="r" @click="setRange(r)" :aria-pressed="range===r">{{r}}</button></div></div><HistoryChart :key="'cluster-'+range" :points="clusterHistory" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading"/></section>
-     <section class="panel"><div class="panel-head"><div><h2>Nodes</h2><small>Physical devices · select a node to open its workspace</small></div><span class="quiet">{{nodes.length}} registered</span></div>
-      <div class="tablewrap" tabindex="0" aria-label="Physical nodes table"><table><thead><tr><th>Node</th><th>Status</th><th>CPU</th><th>Memory</th><th>Root storage</th><th>Temperature</th><th>eMMC</th><th>Action</th></tr></thead><tbody>
-       <tr v-for="n in nodes" :key="n.id"><td><button class="link node-link" @click="choose(n.id)"><Icon name="node"/>{{n.name}}</button><small class="node-address">{{n.address}}</small></td><td><span class="state"><span class="dot" :class="stateClass(n.state)"></span>{{prettyState(n.state)}}</span></td><td><div class="usage-cell"><span>{{num(n.sample?.cpu,'%')}}</span><div class="meter"><i :style="{width:(n.sample?.cpu||0)+'%'}"></i></div></div></td><td><div class="usage-cell"><span>{{pct(n.sample?.ram_used,n.sample?.ram_total)}}</span><div class="meter"><i :style="{width:(ratio(n.sample?.ram_used,n.sample?.ram_total)??0)+'%'}"></i></div></div></td><td><div class="usage-cell"><span>{{pct(n.sample?.disk_used,n.sample?.disk_total)}}</span><div class="meter"><i :class="{hot:(ratio(n.sample?.disk_used,n.sample?.disk_total)??0)>=95,warning:(ratio(n.sample?.disk_used,n.sample?.disk_total)??0)>=85}" :style="{width:(ratio(n.sample?.disk_used,n.sample?.disk_total)??0)+'%'}"></i></div></div></td><td>{{num(n.sample?.temp,' °C')}}</td><td><span class="state" :class="'text-'+wear(n.sample).tone"><span class="dot" :class="wear(n.sample).tone"></span>{{wear(n.sample).text}}</span><small>{{n.sample?.lifetime||'—'}}</small></td><td><button v-if="role==='admin'&&n.console" class="row-action" @click="choose(n.id,'Console')"><Icon name="console"/>Console</button><button v-else class="row-action" @click="choose(n.id)"><Icon name="right"/>Open</button></td></tr>
-       <tr v-if="!nodes.length"><td colspan="8" class="empty-cell">No registered nodes</td></tr>
-      </tbody></table></div>
-     </section>
-     <div class="bottom-grid">
-      <section class="panel"><div class="panel-head"><div><h2>Active alerts</h2><small>Current conditions across all nodes</small></div><span class="quiet">{{activeAlerts.length}} active · {{criticalCount}} critical</span></div>
-       <div v-if="!activeAlerts.length" class="empty-cell">No active alerts reported</div>
-       <div v-for="a in activeAlerts.slice(0,8)" :key="a.id" class="alert-row"><span class="alert-icon" :class="'text-'+(a.severity==='critical'?'bad':'warn')"><Icon name="alerts"/></span><div><strong>{{a.message}}</strong><small>{{nodeName(a.node)}} · {{a.severity}} · {{a.ack_at?'Acknowledged':'Active'}}</small></div><button class="row-action" @click="choose(a.node,'Alerts')">View<Icon name="right"/></button></div>
-      </section>
-      <section class="panel"><div class="panel-head"><div><h2>Recent tasks</h2><small>Latest management events</small></div><button class="text-button" @click="choose('','Events')">View all {{events.length}} <Icon name="right"/></button></div>
-       <div class="tablewrap"><table class="compact-table"><thead><tr><th>Time</th><th>Event</th><th>Node</th></tr></thead><tbody><tr v-for="(e,i) in events.slice(0,6)" :key="i"><td>{{stamp(e.at)}}</td><td>{{e.kind}}</td><td>{{e.node?nodeName(e.node):'—'}}</td></tr><tr v-if="!events.length"><td colspan="3" class="empty-cell">No events</td></tr></tbody></table></div>
-      </section>
-     </div>
+     <FleetDashboard :nodes="nodes" :history="clusterHistory" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading" :range="range" :events="events" :alerts="alertRows" @select="(id)=>choose(id)" @range="setRange" @open-events="choose('','Events')" @open-alerts="choose('','Alerts')"/>
     </template>
     <template v-else-if="view==='Nodes'">
      <section class="panel"><div class="panel-head"><div><h2>Node inventory</h2><small>Registered ARM devices</small></div><span class="quiet">{{nodes.length}} nodes</span></div><div class="tablewrap"><table><thead><tr><th>Node</th><th>Address</th><th>Status</th><th>CPU cores</th><th>Memory</th><th>Root storage</th><th>Temperature</th><th>eMMC health</th></tr></thead><tbody><tr v-for="n in nodes" :key="n.id"><td><button class="link node-link" @click="choose(n.id)">{{n.name}}</button></td><td>{{n.address}}</td><td><span class="state"><span class="dot" :class="stateClass(n.state)"></span>{{prettyState(n.state)}}</span></td><td>{{n.sample?.cores??'—'}}</td><td>{{bytes(n.sample?.ram_used)}} / {{bytes(n.sample?.ram_total)}}</td><td>{{bytes(n.sample?.disk_used)}} / {{bytes(n.sample?.disk_total)}}</td><td>{{num(n.sample?.temp,' °C')}}</td><td><span class="state" :class="'text-'+wear(n.sample).tone">{{wear(n.sample).text}}</span></td></tr></tbody></table></div></section>
