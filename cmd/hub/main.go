@@ -1,115 +1,446 @@
 package main
 
 import (
- "bytes"
- "crypto/rand"
- "crypto/sha256"
- "crypto/subtle"
- "database/sql"
- "encoding/hex"
- "encoding/json"
- "errors"
- "flag"
- "fmt"
- "io"
- "log"
- "net"
- "net/http"
- "os"
- "strings"
- "sync"
- "time"
- "github.com/rfmoscowsind/ARM-Cluster/internal/protocol"
- _ "modernc.org/sqlite"
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"github.com/rfmoscowsind/ARM-Cluster/internal/protocol"
+	"io"
+	"log"
+	_ "modernc.org/sqlite"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
 )
 
 type Node struct {
- ID string `json:"id"`
- Name string `json:"name"`
- Address string `json:"address"`
- TokenHash string `json:"token_hash"`
- SSHUser string `json:"ssh_user"`
- SSHKey string `json:"ssh_key"`
- SSHFingerprint string `json:"ssh_fingerprint"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Address        string `json:"address"`
+	TokenHash      string `json:"token_hash"`
+	SSHUser        string `json:"ssh_user"`
+	SSHKey         string `json:"ssh_key"`
+	SSHFingerprint string `json:"ssh_fingerprint"`
 }
 type Config struct {
- Listen string `json:"listen"`
- Origin string `json:"origin"`
- Cert string `json:"cert"`
- Key string `json:"key"`
- DB string `json:"db"`
- Web string `json:"web"`
- AdminHash string `json:"admin_hash"`
- ViewerHash string `json:"viewer_hash"`
- Nodes []Node `json:"nodes"`
+	Listen     string `json:"listen"`
+	Origin     string `json:"origin"`
+	Cert       string `json:"cert"`
+	Key        string `json:"key"`
+	DB         string `json:"db"`
+	Web        string `json:"web"`
+	AdminHash  string `json:"admin_hash"`
+	ViewerHash string `json:"viewer_hash"`
+	Nodes      []Node `json:"nodes"`
 }
-type Session struct {Role string; Expires time.Time}
-type Ticket struct {Session,Node string;Expires time.Time}
-type Hub struct {cfg Config;db *sql.DB;nodes map[string]Node;mu sync.Mutex;sessions map[string]Session;tickets map[string]Ticket;active chan struct{};attempts int;attemptWindow time.Time}
-type NodeView struct {ID string `json:"id"`;Name string `json:"name"`;Address string `json:"address"`;State string `json:"state"`;Received int64 `json:"received"`;Sample *protocol.Sample `json:"sample"`;Console bool `json:"console"`}
-func digest(v string)string{x:=sha256.Sum256([]byte(v));return hex.EncodeToString(x[:])}
-func matches(v,hash string)bool{return len(hash)==64&&subtle.ConstantTimeCompare([]byte(digest(v)),[]byte(hash))==1}
-func random()string{var b [32]byte;if _,e:=rand.Read(b[:]);e!=nil{panic(e)};return hex.EncodeToString(b[:])}
-func j(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json");w.WriteHeader(status);_ =json.NewEncoder(w).Encode(v)}
-func fail(w http.ResponseWriter,status int,msg string){j(w,status,map[string]string{"error":msg})}
-func decode(w http.ResponseWriter,r *http.Request,d any)error{r.Body=http.MaxBytesReader(w,r.Body,16384);dec:=json.NewDecoder(r.Body);dec.DisallowUnknownFields();if e:=dec.Decode(d);e!=nil{return e};if dec.Decode(new(any))!=io.EOF{return errors.New("trailing data")};return nil}
-func newHub(c Config)(*Hub,error){
- if !strings.HasPrefix(c.Origin,"https://")||len(c.AdminHash)!=64||len(c.Nodes)==0||len(c.Nodes)>64{return nil,errors.New("invalid config")}
- h:=&Hub{cfg:c,nodes:map[string]Node{},sessions:map[string]Session{},tickets:map[string]Ticket{},active:make(chan struct{},4)}
- for _,n:=range c.Nodes{ip:=net.ParseIP(n.Address);if !protocol.ID.MatchString(n.ID)||ip==nil||!ip.IsPrivate()||len(n.TokenHash)!=64||n.Name==""{return nil,errors.New("invalid node")};if _,ok:=h.nodes[n.ID];ok{return nil,errors.New("duplicate node")};if n.SSHUser=="root"{return nil,errors.New("root console disabled in lab")};h.nodes[n.ID]=n}
- db,e:=sql.Open("sqlite",c.DB);if e!=nil{return nil,e};db.SetMaxOpenConns(1);h.db=db
- if _,e=db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
+type Session struct {
+	Role    string
+	Expires time.Time
+}
+type Ticket struct {
+	Session, Node string
+	Expires       time.Time
+}
+type Hub struct {
+	cfg           Config
+	db            *sql.DB
+	nodes         map[string]Node
+	mu            sync.Mutex
+	sessions      map[string]Session
+	tickets       map[string]Ticket
+	active        chan struct{}
+	attempts      int
+	attemptWindow time.Time
+}
+type NodeView struct {
+	ID       string           `json:"id"`
+	Name     string           `json:"name"`
+	Address  string           `json:"address"`
+	State    string           `json:"state"`
+	Received int64            `json:"received"`
+	Sample   *protocol.Sample `json:"sample"`
+	Console  bool             `json:"console"`
+}
+
+func digest(v string) string { x := sha256.Sum256([]byte(v)); return hex.EncodeToString(x[:]) }
+func matches(v, hash string) bool {
+	return len(hash) == 64 && subtle.ConstantTimeCompare([]byte(digest(v)), []byte(hash)) == 1
+}
+func random() string {
+	var b [32]byte
+	if _, e := rand.Read(b[:]); e != nil {
+		panic(e)
+	}
+	return hex.EncodeToString(b[:])
+}
+func j(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func fail(w http.ResponseWriter, status int, msg string) {
+	j(w, status, map[string]string{"error": msg})
+}
+func decode(w http.ResponseWriter, r *http.Request, d any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 16384)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if e := dec.Decode(d); e != nil {
+		return e
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return errors.New("trailing data")
+	}
+	return nil
+}
+func newHub(c Config) (*Hub, error) {
+	if !strings.HasPrefix(c.Origin, "https://") || len(c.AdminHash) != 64 || len(c.Nodes) == 0 || len(c.Nodes) > 64 {
+		return nil, errors.New("invalid config")
+	}
+	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, active: make(chan struct{}, 4)}
+	for _, n := range c.Nodes {
+		ip := net.ParseIP(n.Address)
+		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || len(n.TokenHash) != 64 || n.Name == "" {
+			return nil, errors.New("invalid node")
+		}
+		if _, ok := h.nodes[n.ID]; ok {
+			return nil, errors.New("duplicate node")
+		}
+		if n.SSHUser == "root" {
+			return nil, errors.New("root console disabled in lab")
+		}
+		h.nodes[n.ID] = n
+	}
+	db, e := sql.Open("sqlite", c.DB)
+	if e != nil {
+		return nil, e
+	}
+	db.SetMaxOpenConns(1)
+	h.db = db
+	if _, e = db.Exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;
  CREATE TABLE IF NOT EXISTS samples(node TEXT NOT NULL,instance TEXT NOT NULL,seq INTEGER NOT NULL,at INTEGER NOT NULL,received INTEGER NOT NULL,body BLOB NOT NULL,PRIMARY KEY(node,instance,seq));
  CREATE INDEX IF NOT EXISTS sample_time ON samples(node,at DESC);
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,actor TEXT NOT NULL,kind TEXT NOT NULL,node TEXT NOT NULL);
- `);e!=nil{db.Close();return nil,e}
- return h,nil
+ `); e != nil {
+		db.Close()
+		return nil, e
+	}
+	return h, nil
 }
-func (h *Hub) event(role,kind,node string){if _,e:=h.db.Exec("INSERT INTO events(at,actor,kind,node) VALUES(?,?,?,?)",time.Now().UnixMilli(),role,kind,node);e!=nil{log.Print("audit write failed")}}
-func (h *Hub) session(r *http.Request)(string,Session,bool){c,e:=r.Cookie("arm_session");if e!=nil{return "",Session{},false};h.mu.Lock();defer h.mu.Unlock();s,ok:=h.sessions[c.Value];if !ok||time.Now().After(s.Expires){delete(h.sessions,c.Value);return "",Session{},false};return c.Value,s,true}
-func (h *Hub) origin(r *http.Request)bool{return r.Header.Get("Origin")==h.cfg.Origin}
-func (h *Hub) auth(next http.HandlerFunc)http.HandlerFunc{return func(w http.ResponseWriter,r *http.Request){if _,_,ok:=h.session(r);!ok{fail(w,401,"login required");return};if r.Method!="GET"&&!h.origin(r){fail(w,403,"origin denied");return};next(w,r)}}
-func (h *Hub) login(w http.ResponseWriter,r *http.Request){
- if !h.origin(r){fail(w,403,"origin denied");return}
- var body struct{Token string `json:"token"`};if decode(w,r,&body)!=nil{fail(w,400,"invalid request");return}
- h.mu.Lock();now:=time.Now();if now.Sub(h.attemptWindow)>time.Minute{h.attemptWindow=now;h.attempts=0};h.attempts++;limited:=h.attempts>30;h.mu.Unlock();if limited{fail(w,429,"try later");return}
- role:="";if matches(body.Token,h.cfg.AdminHash){role="admin"}else if matches(body.Token,h.cfg.ViewerHash){role="viewer"};if role==""{fail(w,401,"invalid credential");return}
- id:=random();h.mu.Lock();for k,s:=range h.sessions{if now.After(s.Expires){delete(h.sessions,k)}};if len(h.sessions)>=64{h.mu.Unlock();fail(w,503,"session limit");return};h.sessions[id]=Session{role,now.Add(8*time.Hour)};h.mu.Unlock()
- http.SetCookie(w,&http.Cookie{Name:"arm_session",Value:id,Path:"/",Secure:true,HttpOnly:true,SameSite:http.SameSiteStrictMode,MaxAge:28800})
- h.event(role,"login","");j(w,200,map[string]string{"role":role})
+func (h *Hub) event(role, kind, node string) {
+	if _, e := h.db.Exec("INSERT INTO events(at,actor,kind,node) VALUES(?,?,?,?)", time.Now().UnixMilli(), role, kind, node); e != nil {
+		log.Print("audit write failed")
+	}
 }
-func (h *Hub) logout(w http.ResponseWriter,r *http.Request){id,s,_:=h.session(r);h.mu.Lock();delete(h.sessions,id);h.mu.Unlock();http.SetCookie(w,&http.Cookie{Name:"arm_session",Path:"/",Secure:true,HttpOnly:true,SameSite:http.SameSiteStrictMode,MaxAge:-1});h.event(s.Role,"logout","");j(w,200,map[string]bool{"ok":true})}
-func (h *Hub) ingest(w http.ResponseWriter,r *http.Request){
- var s protocol.Sample;if decode(w,r,&s)!=nil{fail(w,400,"invalid sample");return}
- n,ok:=h.nodes[s.Node];if !ok||!matches(strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer "),n.TokenHash)||!strings.HasPrefix(r.Header.Get("Authorization"),"Bearer "){fail(w,401,"agent denied");return}
- if e:=s.Validate(time.Now());e!=nil{fail(w,400,e.Error());return};data,_:=json.Marshal(s)
- tx,e:=h.db.Begin();if e!=nil{fail(w,503,"storage unavailable");return};defer tx.Rollback()
- var old []byte;e=tx.QueryRow("SELECT body FROM samples WHERE node=? AND instance=? AND seq=?",s.Node,s.Instance,s.Seq).Scan(&old)
- if e==nil{if !bytes.Equal(old,data){fail(w,409,"sample conflict");return};j(w,200,map[string]bool{"duplicate":true});return};if e!=sql.ErrNoRows{fail(w,503,"storage unavailable");return}
- var newest int64;e=tx.QueryRow("SELECT at FROM samples WHERE node=? ORDER BY at DESC LIMIT 1",s.Node).Scan(&newest);if e!=nil&&e!=sql.ErrNoRows{fail(w,503,"storage unavailable");return};if e==nil&&s.At<=newest{fail(w,409,"out of order sample");return}
- if e==nil&&s.At-newest<1000{fail(w,429,"sample rate exceeded");return}
- if _,e=tx.Exec("INSERT INTO samples(node,instance,seq,at,received,body) VALUES(?,?,?,?,?,?)",s.Node,s.Instance,s.Seq,s.At,time.Now().UnixMilli(),data);e!=nil||tx.Commit()!=nil{fail(w,503,"storage unavailable");return}
- j(w,200,map[string]bool{"ok":true})
+func (h *Hub) session(r *http.Request) (string, Session, bool) {
+	c, e := r.Cookie("arm_session")
+	if e != nil {
+		return "", Session{}, false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.sessions[c.Value]
+	if !ok || time.Now().After(s.Expires) {
+		delete(h.sessions, c.Value)
+		return "", Session{}, false
+	}
+	return c.Value, s, true
 }
-func state(at int64)string{if at==0{return "never seen"};age:=time.Now().UnixMilli()-at;if age<=15000{return "fresh"};if age<=60000{return "stale"};return "offline telemetry"}
-func (h *Hub) list(w http.ResponseWriter,r *http.Request){
- out:=[]NodeView{};for _,n:=range h.cfg.Nodes{v:=NodeView{ID:n.ID,Name:n.Name,Address:n.Address,Console:n.SSHUser!=""&&n.SSHKey!=""&&n.SSHFingerprint!=""};var data []byte;e:=h.db.QueryRow("SELECT body,received FROM samples WHERE node=? ORDER BY at DESC LIMIT 1",n.ID).Scan(&data,&v.Received);if e==nil{var s protocol.Sample;if json.Unmarshal(data,&s)!=nil{fail(w,500,"invalid stored sample");return};v.Sample=&s}else if e!=sql.ErrNoRows{fail(w,503,"storage unavailable");return};v.State=state(v.Received);out=append(out,v)};j(w,200,out)
+func (h *Hub) origin(r *http.Request) bool { return r.Header.Get("Origin") == h.cfg.Origin }
+func (h *Hub) auth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := h.session(r); !ok {
+			fail(w, 401, "login required")
+			return
+		}
+		if r.Method != "GET" && !h.origin(r) {
+			fail(w, 403, "origin denied")
+			return
+		}
+		next(w, r)
+	}
 }
-func (h *Hub) history(w http.ResponseWriter,r *http.Request){
- node:=r.PathValue("id");if _,ok:=h.nodes[node];!ok{fail(w,404,"node not found");return}
- dur:=time.Hour;switch r.URL.Query().Get("range"){case "24h":dur=24*time.Hour;case "7d":dur=7*24*time.Hour}
- // shortcut: limit raw history to the latest 720 samples; implement rollups before long-range history is released.
- rows,e:=h.db.Query("SELECT body FROM samples WHERE node=? AND at>=? ORDER BY at DESC LIMIT 720",node,time.Now().Add(-dur).UnixMilli());if e!=nil{fail(w,503,"storage unavailable");return};defer rows.Close()
- out:=[]protocol.Sample{};for rows.Next(){var b []byte;var s protocol.Sample;if rows.Scan(&b)!=nil||json.Unmarshal(b,&s)!=nil{fail(w,500,"invalid history");return};out=append(out,s)};if rows.Err()!=nil{fail(w,503,"storage unavailable");return};for i,k:=0,len(out)-1;i<k;i,k=i+1,k-1{out[i],out[k]=out[k],out[i]};j(w,200,out)
+func (h *Hub) login(w http.ResponseWriter, r *http.Request) {
+	if !h.origin(r) {
+		fail(w, 403, "origin denied")
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if decode(w, r, &body) != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	h.mu.Lock()
+	now := time.Now()
+	if now.Sub(h.attemptWindow) > time.Minute {
+		h.attemptWindow = now
+		h.attempts = 0
+	}
+	h.attempts++
+	limited := h.attempts > 30
+	h.mu.Unlock()
+	if limited {
+		fail(w, 429, "try later")
+		return
+	}
+	role := ""
+	if matches(body.Token, h.cfg.AdminHash) {
+		role = "admin"
+	} else if matches(body.Token, h.cfg.ViewerHash) {
+		role = "viewer"
+	}
+	if role == "" {
+		fail(w, 401, "invalid credential")
+		return
+	}
+	id := random()
+	h.mu.Lock()
+	for k, s := range h.sessions {
+		if now.After(s.Expires) {
+			delete(h.sessions, k)
+		}
+	}
+	if len(h.sessions) >= 64 {
+		h.mu.Unlock()
+		fail(w, 503, "session limit")
+		return
+	}
+	h.sessions[id] = Session{role, now.Add(8 * time.Hour)}
+	h.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "arm_session", Value: id, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 28800})
+	h.event(role, "login", "")
+	j(w, 200, map[string]string{"role": role})
 }
-func(h *Hub) events(w http.ResponseWriter,r *http.Request){rows,e:=h.db.Query("SELECT at,actor,kind,node FROM events ORDER BY id DESC LIMIT 100");if e!=nil{fail(w,503,"storage unavailable");return};defer rows.Close();out:=[]map[string]any{};for rows.Next(){var at int64;var a,k,n string;if rows.Scan(&at,&a,&k,&n)!=nil{fail(w,500,"event error");return};out=append(out,map[string]any{"at":at,"actor":a,"kind":k,"node":n})};if rows.Err()!=nil{fail(w,503,"event error");return};j(w,200,out)}
-func(h *Hub) handler()http.Handler{
- m:=http.NewServeMux();m.HandleFunc("GET /healthz",func(w http.ResponseWriter,r *http.Request){if h.db.Ping()!=nil{fail(w,503,"db unavailable");return};j(w,200,map[string]bool{"ok":true})})
- m.HandleFunc("POST /api/v1/login",h.login);m.HandleFunc("POST /api/v1/logout",h.auth(h.logout));m.HandleFunc("GET /api/v1/me",h.auth(func(w http.ResponseWriter,r *http.Request){_,s,_:=h.session(r);j(w,200,map[string]string{"role":s.Role})}));m.HandleFunc("POST /api/v1/telemetry",h.ingest);m.HandleFunc("GET /api/v1/nodes",h.auth(h.list));m.HandleFunc("GET /api/v1/nodes/{id}/history",h.auth(h.history));m.HandleFunc("GET /api/v1/events",h.auth(h.events));m.HandleFunc("POST /api/v1/nodes/{id}/console",h.auth(h.issueTicket));m.HandleFunc("GET /api/v1/console",h.auth(h.console))
- m.Handle("GET /",http.FileServer(http.Dir(h.cfg.Web)))
- return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.Header().Set("X-Content-Type-Options","nosniff");w.Header().Set("X-Frame-Options","DENY");w.Header().Set("Referrer-Policy","no-referrer");w.Header().Set("Cache-Control","no-store");w.Header().Set("Content-Security-Policy","default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'");m.ServeHTTP(w,r)})
+func (h *Hub) logout(w http.ResponseWriter, r *http.Request) {
+	id, s, _ := h.session(r)
+	h.mu.Lock()
+	delete(h.sessions, id)
+	h.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: "arm_session", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	h.event(s.Role, "logout", "")
+	j(w, 200, map[string]bool{"ok": true})
 }
-func main(){p:=flag.String("config","/etc/madn-arm-manager/config.json","config path");flag.Parse();b,e:=os.ReadFile(*p);if e!=nil{log.Fatal(e)};var c Config;if e=json.Unmarshal(b,&c);e!=nil{log.Fatal("invalid config")};h,e:=newHub(c);if e!=nil{log.Fatal(e)};defer h.db.Close()
- go func(){for{time.Sleep(time.Hour);if _,e:=h.db.Exec("DELETE FROM samples WHERE at<?",time.Now().Add(-7*24*time.Hour).UnixMilli());e!=nil{log.Print("retention failed")}}}()
- srv:=http.Server{Addr:c.Listen,Handler:h.handler(),ReadHeaderTimeout:5*time.Second,ReadTimeout:10*time.Second,WriteTimeout:20*time.Second,IdleTimeout:60*time.Second,MaxHeaderBytes:16384};log.Print(fmt.Sprintf("lab hub listening on %s",c.Listen));log.Fatal(srv.ListenAndServeTLS(c.Cert,c.Key))
+func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
+	var s protocol.Sample
+	if decode(w, r, &s) != nil {
+		fail(w, 400, "invalid sample")
+		return
+	}
+	n, ok := h.nodes[s.Node]
+	if !ok || !matches(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), n.TokenHash) || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		fail(w, 401, "agent denied")
+		return
+	}
+	if e := s.Validate(time.Now()); e != nil {
+		fail(w, 400, e.Error())
+		return
+	}
+	data, _ := json.Marshal(s)
+	tx, e := h.db.Begin()
+	if e != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	defer tx.Rollback()
+	var old []byte
+	e = tx.QueryRow("SELECT body FROM samples WHERE node=? AND instance=? AND seq=?", s.Node, s.Instance, s.Seq).Scan(&old)
+	if e == nil {
+		if !bytes.Equal(old, data) {
+			fail(w, 409, "sample conflict")
+			return
+		}
+		j(w, 200, map[string]bool{"duplicate": true})
+		return
+	}
+	if e != sql.ErrNoRows {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	var newest int64
+	e = tx.QueryRow("SELECT at FROM samples WHERE node=? ORDER BY at DESC LIMIT 1", s.Node).Scan(&newest)
+	if e != nil && e != sql.ErrNoRows {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	if e == nil && s.At <= newest {
+		fail(w, 409, "out of order sample")
+		return
+	}
+	if e == nil && s.At-newest < 1000 {
+		fail(w, 429, "sample rate exceeded")
+		return
+	}
+	if _, e = tx.Exec("INSERT INTO samples(node,instance,seq,at,received,body) VALUES(?,?,?,?,?,?)", s.Node, s.Instance, s.Seq, s.At, time.Now().UnixMilli(), data); e != nil || tx.Commit() != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	j(w, 200, map[string]bool{"ok": true})
+}
+func state(at int64) string {
+	if at == 0 {
+		return "never seen"
+	}
+	age := time.Now().UnixMilli() - at
+	if age <= 15000 {
+		return "fresh"
+	}
+	if age <= 60000 {
+		return "stale"
+	}
+	return "offline telemetry"
+}
+func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
+	out := []NodeView{}
+	for _, n := range h.cfg.Nodes {
+		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
+		var data []byte
+		e := h.db.QueryRow("SELECT body,received FROM samples WHERE node=? ORDER BY at DESC LIMIT 1", n.ID).Scan(&data, &v.Received)
+		if e == nil {
+			var s protocol.Sample
+			if json.Unmarshal(data, &s) != nil {
+				fail(w, 500, "invalid stored sample")
+				return
+			}
+			v.Sample = &s
+		} else if e != sql.ErrNoRows {
+			fail(w, 503, "storage unavailable")
+			return
+		}
+		v.State = state(v.Received)
+		out = append(out, v)
+	}
+	j(w, 200, out)
+}
+func (h *Hub) history(w http.ResponseWriter, r *http.Request) {
+	node := r.PathValue("id")
+	if _, ok := h.nodes[node]; !ok {
+		fail(w, 404, "node not found")
+		return
+	}
+	dur := time.Hour
+	switch r.URL.Query().Get("range") {
+	case "24h":
+		dur = 24 * time.Hour
+	case "7d":
+		dur = 7 * 24 * time.Hour
+	}
+	// shortcut: limit raw history to the latest 720 samples; implement rollups before long-range history is released.
+	rows, e := h.db.Query("SELECT body FROM samples WHERE node=? AND at>=? ORDER BY at DESC LIMIT 720", node, time.Now().Add(-dur).UnixMilli())
+	if e != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	defer rows.Close()
+	out := []protocol.Sample{}
+	for rows.Next() {
+		var b []byte
+		var s protocol.Sample
+		if rows.Scan(&b) != nil || json.Unmarshal(b, &s) != nil {
+			fail(w, 500, "invalid history")
+			return
+		}
+		out = append(out, s)
+	}
+	if rows.Err() != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	for i, k := 0, len(out)-1; i < k; i, k = i+1, k-1 {
+		out[i], out[k] = out[k], out[i]
+	}
+	j(w, 200, out)
+}
+func (h *Hub) events(w http.ResponseWriter, r *http.Request) {
+	rows, e := h.db.Query("SELECT at,actor,kind,node FROM events ORDER BY id DESC LIMIT 100")
+	if e != nil {
+		fail(w, 503, "storage unavailable")
+		return
+	}
+	defer rows.Close()
+	out := []map[string]any{}
+	for rows.Next() {
+		var at int64
+		var a, k, n string
+		if rows.Scan(&at, &a, &k, &n) != nil {
+			fail(w, 500, "event error")
+			return
+		}
+		out = append(out, map[string]any{"at": at, "actor": a, "kind": k, "node": n})
+	}
+	if rows.Err() != nil {
+		fail(w, 503, "event error")
+		return
+	}
+	j(w, 200, out)
+}
+func (h *Hub) handler() http.Handler {
+	m := http.NewServeMux()
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if h.db.Ping() != nil {
+			fail(w, 503, "db unavailable")
+			return
+		}
+		j(w, 200, map[string]bool{"ok": true})
+	})
+	m.HandleFunc("POST /api/v1/login", h.login)
+	m.HandleFunc("POST /api/v1/logout", h.auth(h.logout))
+	m.HandleFunc("GET /api/v1/me", h.auth(func(w http.ResponseWriter, r *http.Request) {
+		_, s, _ := h.session(r)
+		j(w, 200, map[string]string{"role": s.Role})
+	}))
+	m.HandleFunc("POST /api/v1/telemetry", h.ingest)
+	m.HandleFunc("GET /api/v1/nodes", h.auth(h.list))
+	m.HandleFunc("GET /api/v1/nodes/{id}/history", h.auth(h.history))
+	m.HandleFunc("GET /api/v1/events", h.auth(h.events))
+	m.HandleFunc("POST /api/v1/nodes/{id}/console", h.auth(h.issueTicket))
+	m.HandleFunc("GET /api/v1/console", h.auth(h.console))
+	m.Handle("GET /", http.FileServer(http.Dir(h.cfg.Web)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+		m.ServeHTTP(w, r)
+	})
+}
+func main() {
+	p := flag.String("config", "/etc/madn-arm-manager/config.json", "config path")
+	flag.Parse()
+	b, e := os.ReadFile(*p)
+	if e != nil {
+		log.Fatal(e)
+	}
+	var c Config
+	if e = json.Unmarshal(b, &c); e != nil {
+		log.Fatal("invalid config")
+	}
+	h, e := newHub(c)
+	if e != nil {
+		log.Fatal(e)
+	}
+	defer h.db.Close()
+	go func() {
+		for {
+			time.Sleep(time.Hour)
+			if _, e := h.db.Exec("DELETE FROM samples WHERE at<?", time.Now().Add(-7*24*time.Hour).UnixMilli()); e != nil {
+				log.Print("retention failed")
+			}
+		}
+	}()
+	srv := http.Server{Addr: c.Listen, Handler: h.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	log.Print(fmt.Sprintf("lab hub listening on %s", c.Listen))
+	log.Fatal(srv.ListenAndServeTLS(c.Cert, c.Key))
 }
