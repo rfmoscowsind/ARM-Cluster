@@ -34,10 +34,11 @@ type config struct {
 }
 type counters struct {
 	total, idle, rx, tx uint64
-	cpuOK, netOK        bool
-	at                  time.Time
-	services            map[string]string
-	servicesAt          int64
+	diskRead, diskWrite uint64
+	cpuOK, netOK, diskOK bool
+	at time.Time
+	services map[string]string
+	servicesAt int64
 }
 
 func read(p string) string {
@@ -98,6 +99,46 @@ func sampleNet(s string) (uint64, uint64, bool) {
 	return rx, tx, ok
 }
 
+func parseLoadAvg(raw string) (load1, load5, load15 *float64, running, total *uint64) {
+	f:=strings.Fields(raw); if len(f)<4{return nil,nil,nil,nil,nil}
+	load1,load5,load15=fval(f[0]),fval(f[1]),fval(f[2])
+	p:=strings.SplitN(f[3],"/",2)
+	if len(p)==2 { r,e1:=strconv.ParseUint(p[0],10,64); t,e2:=strconv.ParseUint(p[1],10,64); if e1==nil&&e2==nil&&r<=t {running,total=&r,&t} }
+	return
+}
+func sampleDiskIO(raw,sysBlock string)(readSectors,writeSectors uint64,ok bool){
+	for _,line:=range strings.Split(raw,"\n"){
+		f:=strings.Fields(line);if len(f)<10{continue};name:=f[2]
+		if strings.HasPrefix(name,"loop")||strings.HasPrefix(name,"ram")||strings.HasPrefix(name,"zram")||strings.HasPrefix(name,"dm-")||strings.HasPrefix(name,"md"){continue}
+		if _,err:=os.Stat(filepath.Join(sysBlock,name,"partition"));err==nil{continue}
+		r,e1:=strconv.ParseUint(f[5],10,64);w,e2:=strconv.ParseUint(f[9],10,64);if e1!=nil||e2!=nil{continue}
+		readSectors+=r;writeSectors+=w;ok=true
+	}
+	return
+}
+func readCPUFrequency(root string)(currentHz,maxHz *uint64,governor string){
+	policies,_:=filepath.Glob(filepath.Join(root,"policy*"));var currentSum,maxSum,count uint64;governors:=map[string]bool{}
+	for _,p:=range policies{
+		current:=read(filepath.Join(p,"scaling_cur_freq"));if current==""{current=read(filepath.Join(p,"cpuinfo_cur_freq"))}
+		maximum:=read(filepath.Join(p,"scaling_max_freq"));curKHz,e1:=strconv.ParseUint(current,10,64);maxKHz,e2:=strconv.ParseUint(maximum,10,64)
+		if e1!=nil||e2!=nil||curKHz==0||maxKHz==0{continue}
+		currentSum+=curKHz*1000;maxSum+=maxKHz*1000;count++
+		if g:=read(filepath.Join(p,"scaling_governor"));g!=""{governors[g]=true}
+	}
+	if count==0{return nil,nil,""};cur,mx:=currentSum/count,maxSum/count;currentHz,maxHz=&cur,&mx
+	for g:=range governors{if governor==""{governor=g}else if governor!=g{governor="mixed";break}}
+	return
+}
+func readCoolingDevices(root string)[]protocol.CoolingDevice{
+	paths,_:=filepath.Glob(filepath.Join(root,"cooling_device*"));out:=make([]protocol.CoolingDevice,0,len(paths))
+	for _,p:=range paths{
+		typ:=read(filepath.Join(p,"type"));cur,e1:=strconv.Atoi(read(filepath.Join(p,"cur_state")));mx,e2:=strconv.Atoi(read(filepath.Join(p,"max_state")))
+		if typ==""||e1!=nil||e2!=nil||cur<0||mx<0||cur>mx{continue}
+		out=append(out,protocol.CoolingDevice{Name:filepath.Base(p),Type:typ,Current:cur,Max:mx})
+	}
+	return out
+}
+
 var mmcName = regexp.MustCompile("^mmcblk[0-9]+$")
 
 func serviceStates() map[string]string {
@@ -145,6 +186,7 @@ func collect(node, instance string, seq uint64, prev counters) (protocol.Sample,
 	cur := counters{at: now}
 	cur.total, cur.idle, cur.cpuOK = sampleCPU(read("/proc/stat"))
 	cur.rx, cur.tx, cur.netOK = sampleNet(read("/proc/net/dev"))
+	cur.diskRead, cur.diskWrite, cur.diskOK = sampleDiskIO(read("/proc/diskstats"), "/sys/class/block")
 	if cur.cpuOK && prev.cpuOK && cur.total > prev.total && cur.idle >= prev.idle {
 		d := cur.total - prev.total
 		idle := cur.idle - prev.idle
@@ -153,11 +195,13 @@ func collect(node, instance string, seq uint64, prev counters) (protocol.Sample,
 			s.CPU = &v
 		}
 	}
-	if dt := now.Sub(prev.at).Seconds(); cur.netOK && prev.netOK && dt > 0 && cur.rx >= prev.rx && cur.tx >= prev.tx {
-		rx := float64(cur.rx-prev.rx) * 8 / dt
-		tx := float64(cur.tx-prev.tx) * 8 / dt
-		s.RX = &rx
-		s.TX = &tx
+	if dt := now.Sub(prev.at).Seconds(); dt > 0 {
+		if cur.netOK && prev.netOK && cur.rx >= prev.rx && cur.tx >= prev.tx {
+			rx:=float64(cur.rx-prev.rx)*8/dt;tx:=float64(cur.tx-prev.tx)*8/dt;s.RX,s.TX=&rx,&tx
+		}
+		if cur.diskOK && prev.diskOK && cur.diskRead>=prev.diskRead && cur.diskWrite>=prev.diskWrite {
+			r:=float64(cur.diskRead-prev.diskRead)*512/dt;w:=float64(cur.diskWrite-prev.diskWrite)*512/dt;s.DiskReadBps,s.DiskWriteBps=&r,&w
+		}
 	}
 	m := map[string]uint64{}
 	for _, l := range strings.Split(read("/proc/meminfo"), "\n") {
@@ -176,9 +220,11 @@ func collect(node, instance string, seq uint64, prev counters) (protocol.Sample,
 	if m["SwapFree"] <= s.SwapTotal {
 		s.SwapUsed = s.SwapTotal - m["SwapFree"]
 	}
-	if f := strings.Fields(read("/proc/loadavg")); len(f) > 0 {
-		s.Load = fval(f[0])
+	if l1,l5,l15,running,total:=parseLoadAvg(read("/proc/loadavg"));l1!=nil{
+		s.Load,s.Load5,s.Load15=l1,l5,l15;s.ProcessesRunning,s.ProcessesTotal=running,total
 	}
+	s.CPUFreqHz,s.CPUMaxFreqHz,s.CPUGovernor=readCPUFrequency("/sys/devices/system/cpu/cpufreq")
+	s.Cooling=readCoolingDevices("/sys/class/thermal")
 	if f := strings.Fields(read("/proc/uptime")); len(f) > 0 {
 		s.Uptime = fval(f[0])
 	}
