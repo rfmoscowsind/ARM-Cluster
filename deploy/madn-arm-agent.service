@@ -1,0 +1,22 @@
+[Unit]
+Description=MADN ARM telemetry agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=madn-agent
+Group=madn-agent
+ExecStart=/usr/local/bin/madn-arm-agent -config /etc/madn-arm-agent/config.json
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=64M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

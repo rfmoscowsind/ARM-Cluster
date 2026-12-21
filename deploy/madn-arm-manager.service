@@ -1,0 +1,20 @@
+[Unit]
+Description=MADN ARM Manager lab hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=madn-arm
+Group=madn-arm
+ExecStart=/usr/local/bin/madn-arm-manager -config /etc/madn-arm-manager/config.json
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/madn-arm-manager
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

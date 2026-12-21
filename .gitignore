@@ -1,0 +1,12 @@
+/bin/
+/web/node_modules/
+/web/dist/
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+*.crt
+config.json
+agent.json
+.env
