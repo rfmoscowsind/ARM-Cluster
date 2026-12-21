@@ -9,17 +9,7 @@ import (
 
 var ID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
 var Instance = regexp.MustCompile("^[a-f0-9]{32}$")
-var ServiceName=regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,96}\.servicepackage protocol
-
-import (
-	"errors"
-	"math"
-	"regexp"
-	"time"
-)
-
-var ID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
-)
+var ServiceName = regexp.MustCompile("^[A-Za-z0-9_.@-]{1,96}[.]service$")
 
 type Sample struct {
 	Node      string   `json:"node"`
