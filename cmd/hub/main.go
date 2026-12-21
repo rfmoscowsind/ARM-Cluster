@@ -145,6 +145,7 @@ func newHub(c Config) (*Hub, error) {
 		db.Close()
 		return nil, e
 	}
+	if e=h.initHistory();e!=nil{db.Close();return nil,e}
 	return h, nil
 }
 func (h *Hub) event(role, kind, node string) {
@@ -284,7 +285,7 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 	var lastSeq uint64
 	if e=tx.QueryRow("SELECT COALESCE(MAX(seq),0) FROM samples WHERE node=? AND instance=?",s.Node,s.Instance).Scan(&lastSeq);e!=nil{fail(w,503,"storage unavailable");return}
 	if s.Seq<=lastSeq{fail(w,409,"sequence regression");return}
-	e = tx.QueryRow("SELECT at FROM samples WHERE node=? ORDER BY at DESC LIMIT 1", s.Node).Scan(&newest)
+	e = tx.QueryRow("SELECT at FROM node_latest WHERE node=?", s.Node).Scan(&newest)
 	if e != nil && e != sql.ErrNoRows {
 		fail(w, 503, "storage unavailable")
 		return
@@ -297,10 +298,8 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "sample rate exceeded")
 		return
 	}
-	if _, e = tx.Exec("INSERT INTO samples(node,instance,seq,at,received,body) VALUES(?,?,?,?,?,?)", s.Node, s.Instance, s.Seq, s.At, time.Now().UnixMilli(), data); e != nil || tx.Commit() != nil {
-		fail(w, 503, "storage unavailable")
-		return
-	}
+	if _,e=tx.Exec("INSERT INTO samples(node,instance,seq,at,received,body) VALUES(?,?,?,?,?,?)",s.Node,s.Instance,s.Seq,s.At,time.Now().UnixMilli(),data);e!=nil{fail(w,503,"storage unavailable");return}
+	if e=recordHistory(tx,s.Node,s.Instance,s.Seq);e!=nil||tx.Commit()!=nil{fail(w,503,"storage unavailable");return}
 	j(w, 200, map[string]bool{"ok": true})
 }
 func state(at int64) string {
@@ -321,7 +320,7 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 	for _, n := range h.cfg.Nodes {
 		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
 		var data []byte
-		e := h.db.QueryRow("SELECT body,received FROM samples WHERE node=? ORDER BY at DESC LIMIT 1", n.ID).Scan(&data, &v.Received)
+		e := h.db.QueryRow("SELECT body,received FROM node_latest WHERE node=?", n.ID).Scan(&data, &v.Received)
 		if e == nil {
 			var s protocol.Sample
 			if json.Unmarshal(data, &s) != nil {
@@ -340,32 +339,6 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 		out = append(out, v)
 	}
 	j(w, 200, out)
-}
-func (h *Hub) history(w http.ResponseWriter,r *http.Request){
- node:=r.PathValue("id");if _,ok:=h.nodes[node];!ok{fail(w,404,"node not found");return}
- dur,step:=time.Hour,int64(5000)
- switch r.URL.Query().Get("range"){case "","1h":case "24h":dur,step=24*time.Hour,60000;case "7d":dur,step=7*24*time.Hour,600000;default:fail(w,400,"invalid range");return}
- end:=time.Now().UnixMilli();start:=end-dur.Milliseconds()
- // shortcut: aggregate bounded seven-day raw history on read; durable long-term rollups are a separate release gate.
- rows,e:=h.db.Query(`SELECT (at / ?) * ? AS bucket,
- AVG(json_extract(CAST(body AS TEXT),'$.cpu')),
- AVG(100.0 * json_extract(CAST(body AS TEXT),'$.ram_used') / NULLIF(json_extract(CAST(body AS TEXT),'$.ram_total'),0)),
- AVG(json_extract(CAST(body AS TEXT),'$.rx')),
- AVG(json_extract(CAST(body AS TEXT),'$.tx')),COUNT(*)
- FROM samples WHERE node=? AND at>=? AND at<=? GROUP BY bucket ORDER BY bucket`,step,step,node,start,end)
- if e!=nil{fail(w,503,"history unavailable");return};defer rows.Close()
- out:=[]HistoryPoint{}
- for rows.Next(){var p HistoryPoint;if e=rows.Scan(&p.At,&p.CPU,&p.RAM,&p.RX,&p.TX,&p.Count);e!=nil{fail(w,500,"invalid history");return};out=append(out,p)}
- if rows.Err()!=nil{fail(w,503,"history unavailable");return}
- j(w,200,map[string]any{"start":start,"end":end,"step":step,"points":out})
-}
-type HistoryPoint struct{
- At int64 `json:"at"`
- CPU *float64 `json:"cpu"`
- RAM *float64 `json:"ram"`
- RX *float64 `json:"rx"`
- TX *float64 `json:"tx"`
- Count int `json:"count"`
 }
 func (h *Hub) events(w http.ResponseWriter, r *http.Request) {
 	rows, e := h.db.Query("SELECT at,actor,kind,node FROM events ORDER BY id DESC LIMIT 100")
@@ -447,7 +420,7 @@ func main() {
 	go func() {
 		for {
 			time.Sleep(time.Hour)
-			if _, e := h.db.Exec("DELETE FROM samples WHERE at<?", time.Now().Add(-7*24*time.Hour).UnixMilli()); e != nil {
+			if e := h.pruneHistory(time.Now()); e != nil {
 				log.Print("retention failed")
 			}
 		}

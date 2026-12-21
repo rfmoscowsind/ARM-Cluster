@@ -1,0 +1,56 @@
+package main
+import(
+ "database/sql"
+ "encoding/json"
+ "path/filepath"
+ "testing"
+ "time"
+ "github.com/rfmoscowsind/ARM-Cluster/internal/protocol"
+)
+func insertHistorical(t *testing.T,h *Hub,s protocol.Sample){
+ t.Helper();tx,e:=h.db.Begin();if e!=nil{t.Fatal(e)};defer tx.Rollback()
+ b,e:=json.Marshal(s);if e!=nil{t.Fatal(e)}
+ if _,e=tx.Exec("INSERT INTO samples VALUES(?,?,?,?,?,?)",s.Node,s.Instance,s.Seq,s.At,s.At,b);e!=nil{t.Fatal(e)}
+ if e=recordHistory(tx,s.Node,s.Instance,s.Seq);e!=nil{t.Fatal(e)}
+ if e=tx.Commit();e!=nil{t.Fatal(e)}
+}
+func TestRollupsRetentionAndRestore(t *testing.T){
+ h:=testHub(t);now:=time.Now()
+ cpu:=40.0
+ s:=protocol.Sample{Node:"node1",Instance:"00112233445566778899aabbccddeeff",Seq:1,At:now.Add(-8*day).UnixMilli(),Cores:4,RAMTotal:1024,RAMUsed:256,CPU:&cpu}
+ insertHistorical(t,h,s)
+ s.Seq=2;s.At+=1000;s.CPU=nil;s.RAMUsed=768;insertHistorical(t,h,s)
+ s.Seq=3;s.At=now.Add(-100*day).UnixMilli();s.RAMUsed=512;insertHistorical(t,h,s)
+ s.Node="node2";s.Seq=1;s.At=now.Add(-366*day).UnixMilli();insertHistorical(t,h,s)
+ if e:=h.pruneHistory(now);e!=nil{t.Fatal(e)}
+ var raw,latest,minute,hour int
+ if e:=h.db.QueryRow("SELECT COUNT(*) FROM samples").Scan(&raw);e!=nil||raw!=0{t.Fatal("raw retention",raw,e)}
+ if e:=h.db.QueryRow("SELECT COUNT(*) FROM node_latest").Scan(&latest);e!=nil||latest!=2{t.Fatal("latest retention",latest,e)}
+ if e:=h.db.QueryRow("SELECT COALESCE(SUM(samples),0) FROM metric_rollups WHERE step=?",minuteMs).Scan(&minute);e!=nil||minute!=2{t.Fatal("minute retention",minute,e)}
+ if e:=h.db.QueryRow("SELECT COALESCE(SUM(samples),0) FROM metric_rollups WHERE step=?",hourMs).Scan(&hour);e!=nil||hour!=3{t.Fatal("hour retention",hour,e)}
+ var ram,avgCPU float64;var cpuCount int
+ if e:=h.db.QueryRow("SELECT SUM(ram_sum)/SUM(ram_n),SUM(cpu_sum)/SUM(cpu_n),SUM(cpu_n) FROM metric_rollups WHERE node='node1' AND step=?",minuteMs).Scan(&ram,&avgCPU,&cpuCount);e!=nil||ram!=50||avgCPU!=40||cpuCount!=1{t.Fatal("weighted/null average",ram,avgCPU,cpuCount,e)}
+ // Backup from an active WAL database into a disposable path; open the restored image separately.
+ dst:=filepath.Join(t.TempDir(),"restored.db")
+ if _,e:=h.db.Exec("VACUUM INTO ?",dst);e!=nil{t.Fatal(e)}
+ restore,e:=sql.Open("sqlite",dst);if e!=nil{t.Fatal(e)};defer restore.Close()
+ var integrity string;var rows int
+ if e=restore.QueryRow("PRAGMA integrity_check").Scan(&integrity);e!=nil||integrity!="ok"{t.Fatal(integrity,e)}
+ if e=restore.QueryRow("SELECT COALESCE(SUM(samples),0) FROM metric_rollups WHERE step=?",hourMs).Scan(&rows);e!=nil||rows!=3{t.Fatal("restored aggregates",rows,e)}
+ if e=restore.QueryRow("SELECT COUNT(*) FROM node_latest").Scan(&rows);e!=nil||rows!=2{t.Fatal("restored latest",rows,e)}
+}
+func TestRollupMigrationIdempotent(t *testing.T){
+ path:=filepath.Join(t.TempDir(),"legacy.db")
+ db,e:=sql.Open("sqlite",path);if e!=nil{t.Fatal(e)}
+ _,e=db.Exec("CREATE TABLE samples(node TEXT NOT NULL,instance TEXT NOT NULL,seq INTEGER NOT NULL,at INTEGER NOT NULL,received INTEGER NOT NULL,body BLOB NOT NULL,PRIMARY KEY(node,instance,seq))")
+ if e!=nil{t.Fatal(e)}
+ s:=protocol.Sample{Node:"a",Instance:"00112233445566778899aabbccddeeff",Seq:1,At:time.Now().UnixMilli(),Cores:4,RAMTotal:100,RAMUsed:25};body,_:=json.Marshal(s)
+ if _,e=db.Exec("INSERT INTO samples VALUES(?,?,?,?,?,?)",s.Node,s.Instance,s.Seq,s.At,s.At,body);e!=nil{t.Fatal(e)};db.Close()
+ cfg:=Config{Origin:"https://lab.example",AdminHash:digest("synthetic-admin"),DB:path,Nodes:[]Node{{ID:"a",Name:"A",Address:"192.168.0.2",TokenHash:digest("synthetic-agent")}}}
+ for i:=0;i<2;i++{h,e:=newHub(cfg);if e!=nil{t.Fatal(e)};var n int;if e=h.db.QueryRow("SELECT SUM(samples) FROM metric_rollups").Scan(&n);e!=nil||n!=2{h.db.Close();t.Fatal("migration double counted",n,e)};h.db.Close()}
+}
+func TestRollupAtomicDuplicate(t *testing.T){
+ h:=testHub(t);s:=protocol.Sample{Node:"node1",Instance:"00112233445566778899aabbccddeeff",Seq:1,At:time.Now().UnixMilli(),Cores:4,RAMTotal:100}
+ for i:=0;i<2;i++{if w:=request(h,"POST","/api/v1/telemetry",s,"synthetic-agent",nil,"");w.Code!=200{t.Fatal(w.Code,w.Body.String())}}
+ var total int;if e:=h.db.QueryRow("SELECT SUM(samples) FROM metric_rollups").Scan(&total);e!=nil||total!=2{t.Fatal("duplicate affected rollup",total,e)}
+}

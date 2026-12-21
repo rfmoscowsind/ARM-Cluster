@@ -34,8 +34,7 @@ func TestHistoryAndFreshness(t *testing.T){
  if w:=request(h,"POST","/api/v1/telemetry",s,"synthetic-agent",nil,"");w.Code!=200{t.Fatal(w.Code)}
  // Simulate a historical record without changing the clock or live device.
  s.Instance="ffeeddccbbaa99887766554433221100";s.Seq=1;s.At=now-12*3600000
- b,_:=json.Marshal(s)
- if _,e:=h.db.Exec("INSERT INTO samples VALUES(?,?,?,?,?,?)",s.Node,s.Instance,s.Seq,s.At,s.At,b);e!=nil{t.Fatal(e)}
+ insertHistorical(t,h,s)
  login:=request(h,"POST","/api/v1/login",map[string]string{"token":"synthetic-viewer"},"",nil,h.cfg.Origin)
  if login.Code!=200{t.Fatal(login.Code)}
  cookie:=login.Result().Cookies()[0]
