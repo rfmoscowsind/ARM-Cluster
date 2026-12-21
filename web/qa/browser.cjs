@@ -13,6 +13,7 @@ const { join } = require('node:path')
     const errors=[], sizes=[]
     let echoed=''
     page.on('pageerror', e=>errors.push(e.message))
+    page.on('console',m=>{if(m.type()==='log'&&m.text().includes('CONSOLE_ATTACH_GUARD'))console.log('FRONTEND_DEBUG',m.text())})
     page.on('request',r=>{if(r.url().includes('/console/'))console.log('CONSOLE_REQUEST',r.method(),r.url())})
     page.on('response',r=>{if(r.url().includes('/console/'))console.log('CONSOLE_RESPONSE',r.status(),r.url())})
     page.on('websocket', socket=>{
