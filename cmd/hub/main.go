@@ -53,8 +53,8 @@ type Session struct {
 	Expires time.Time
 }
 type Ticket struct {
-	Session, Node string
-	Expires       time.Time
+	Session, Node, ConsoleID string
+	Expires time.Time
 }
 type Hub struct {
 	cfg           Config
@@ -64,6 +64,8 @@ type Hub struct {
 	sessions      map[string]Session
 	tickets       map[string]Ticket
 	active        chan struct{}
+	consoleMu     sync.Mutex
+	consoles      map[string]*ConsoleSession
 	attempts      int
 	attemptWindow time.Time
 	dialSSH       func(string, string, time.Duration) (net.Conn, error)
@@ -137,7 +139,7 @@ func newHub(c Config) (*Hub, error) {
 	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !adminAuthOK || !viewerAuthOK || len(c.Nodes) == 0 || len(c.Nodes) > 64 || c.DB == "" {
 		return nil, errors.New("invalid config")
 	}
-	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, active: make(chan struct{}, 4), dialSSH: net.DialTimeout}
+	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, consoles: map[string]*ConsoleSession{}, active: make(chan struct{}, 4), dialSSH: net.DialTimeout}
 	if c.AdminTOTP != "" {
 		if _, e := totpSecret(c.AdminTOTP); e != nil {
 			return nil, errors.New("invalid admin TOTP configuration")
@@ -297,6 +299,7 @@ func (h *Hub) logout(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	delete(h.sessions, id)
 	h.mu.Unlock()
+	h.closeUserConsoles(id)
 	http.SetCookie(w, &http.Cookie{Name: "arm_session", Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	h.event(s.Role, "logout", "")
 	j(w, 200, map[string]bool{"ok": true})
@@ -467,6 +470,8 @@ func (h *Hub) handler() http.Handler {
 	m.HandleFunc("GET /api/v1/alerts", h.auth(h.alertHistory))
 	m.HandleFunc("POST /api/v1/alerts/{id}/ack", h.auth(h.ackAlert))
 	m.HandleFunc("POST /api/v1/nodes/{id}/console", h.auth(h.issueTicket))
+	m.HandleFunc("POST /api/v1/console/{id}/attach", h.auth(h.attachTicket))
+	m.HandleFunc("POST /api/v1/console/{id}/end", h.auth(h.endConsole))
 	m.HandleFunc("GET /api/v1/console", h.auth(h.console))
 	if h.cfg.Web != "" {
 		static := http.FileServer(http.Dir(h.cfg.Web))
