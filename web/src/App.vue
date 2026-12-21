@@ -276,7 +276,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
      <template v-else>
       <form @submit.prevent="connect" class="consoleform"><label for="reauth">Confirm admin token</label><input id="reauth" type="password" autocomplete="current-password" v-model="consoleToken" required :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'"><button class="primary" :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'">Connect</button><button type="button" :disabled="consoleState==='Disconnected'" @click="closeConsole">Disconnect</button></form>
       <p v-if="consoleError" class="form-error" role="alert">{{consoleError}}</p>
-      <div class="terminal-stage"><div ref="terminalEl" class="terminal" :aria-label="'SSH terminal for '+node.name"></div><div v-if="consoleState==='Disconnected'&&!term" class="terminal-empty"><Icon name="console"/><strong>Shell disconnected</strong><span>Confirm your admin token to open an SSH session</span></div></div>
+      <div class="terminal-stage"><div ref="terminalEl" class="terminal" :aria-label="'SSH terminal for '+node.name"></div><div v-if="consoleState==='Disconnected'&&!term" class="terminal-empty"><Icon name="console"/><strong>Console disconnected</strong><span>Confirm your admin token to open an SSH session</span></div></div>
       <div class="console-foot">SSH · Pinned host key · Session closes when leaving this view</div>
      </template>
     </section>
