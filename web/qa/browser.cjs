@@ -131,6 +131,8 @@ const { join } = require('node:path')
     // Full page refresh restores the last console view and reattaches without a new SSH login.
     echoed=''
     await page.reload()
+    await page.waitForTimeout(1200)
+    console.log('AFTER_RELOAD_DEBUG',JSON.stringify({storage:await page.evaluate(()=>({sessions:sessionStorage.getItem('madn-arm-console-sessions'),nav:sessionStorage.getItem('madn-arm-console-nav')})),main:await page.locator('main').innerText()}))
     await visible(page.getByText('Connected',{exact:true}))
     await waitFor(()=>echoed.includes('qa-echo'))
     await page.locator('.xterm-helper-textarea').focus()
