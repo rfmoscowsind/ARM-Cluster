@@ -137,10 +137,8 @@ func TestConsoleMockRoundTripAndResume(t *testing.T) {
 	if firstResp.Code!=200||json.Unmarshal(firstResp.Body.Bytes(),&first)!=nil||first.Ticket==""||first.SessionID==""{t.Fatal("initial ticket",firstResp.Code,firstResp.Body.String())}
 	ws:=consoleWS(t,server,cookie,first.Ticket)
 	readConsoleContains(t,ws,"mock-ready")
-	if e=ws.WriteMessage(websocket.BinaryMessage,[]byte("synthetic-echo
-"));e!=nil{t.Fatal(e)}
-	readConsoleContains(t,ws,"synthetic-echo
-")
+	if e=ws.WriteMessage(websocket.BinaryMessage,[]byte("synthetic-echo\n"));e!=nil{t.Fatal(e)}
+	readConsoleContains(t,ws,"synthetic-echo\n")
 	if e=ws.WriteJSON(map[string]any{"type":"resize","rows":30,"cols":100});e!=nil{t.Fatal(e)}
 	select{case <-resize:case <-time.After(3*time.Second):t.Fatal("resize not forwarded")}
 	_ = ws.Close()
@@ -150,12 +148,9 @@ func TestConsoleMockRoundTripAndResume(t *testing.T) {
 	var resumed struct{Ticket string `json:"ticket"`}
 	if attachResp.Code!=200||json.Unmarshal(attachResp.Body.Bytes(),&resumed)!=nil||resumed.Ticket==""{t.Fatal("resume ticket",attachResp.Code,attachResp.Body.String())}
 	ws2:=consoleWS(t,server,cookie,resumed.Ticket)
-	readConsoleContains(t,ws2,"synthetic-echo
-")
-	if e=ws2.WriteMessage(websocket.BinaryMessage,[]byte("after-resume
-"));e!=nil{t.Fatal(e)}
-	readConsoleContains(t,ws2,"after-resume
-")
+	readConsoleContains(t,ws2,"synthetic-echo\n")
+	if e=ws2.WriteMessage(websocket.BinaryMessage,[]byte("after-resume\n"));e!=nil{t.Fatal(e)}
+	readConsoleContains(t,ws2,"after-resume\n")
 	if w:=request(h,"POST","/api/v1/console/"+first.SessionID+"/end",map[string]any{},"",cookie,h.cfg.Origin);w.Code!=200{t.Fatal("end",w.Code,w.Body.String())}
 	if _,ok:=h.getConsole(first.SessionID);ok{t.Fatal("explicit end did not close SSH session")}
 	if w:=request(h,"POST","/api/v1/logout",map[string]any{},"",cookie,h.cfg.Origin);w.Code!=200{t.Fatal(w.Code)}
