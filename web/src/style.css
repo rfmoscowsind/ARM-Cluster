@@ -94,6 +94,7 @@ main{min-width:0;min-height:0;overflow:auto;padding:14px 18px 20px;background:va
 .panel-head h2+small{display:block;margin-top:1px}
 .panel-head .quiet{white-space:nowrap}
 .resource-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;padding:5px 12px}
+.hardware-panel .resource-item{min-height:82px}
 .resource-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 .resource-item{min-width:0;padding:11px 5px;border-bottom:1px solid var(--line-soft)}
 .resource-item:nth-last-child(-n+2){border-bottom:0}
