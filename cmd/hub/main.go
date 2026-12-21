@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/rfmoscowsind/ARM-Cluster/internal/protocol"
+	"golang.org/x/crypto/bcrypt"
 	"io"
 	"log"
 	_ "modernc.org/sqlite"
@@ -40,9 +41,11 @@ type Config struct {
 	Key        string `json:"key"`
 	DB         string `json:"db"`
 	Web        string `json:"web"`
-	AdminHash  string `json:"admin_hash"`
-	AdminTOTP  string `json:"admin_totp,omitempty"`
-	ViewerHash string `json:"viewer_hash"`
+	AdminHash         string `json:"admin_hash,omitempty"`
+	AdminPasswordHash string `json:"admin_password_hash,omitempty"`
+	AdminTOTP         string `json:"admin_totp,omitempty"`
+	ViewerHash        string `json:"viewer_hash,omitempty"`
+	ViewerPasswordHash string `json:"viewer_password_hash,omitempty"`
 	Nodes      []Node `json:"nodes"`
 }
 type Session struct {
@@ -80,6 +83,22 @@ func digest(v string) string { x := sha256.Sum256([]byte(v)); return hex.EncodeT
 func matches(v, hash string) bool {
 	return len(hash) == 64 && subtle.ConstantTimeCompare([]byte(digest(v)), []byte(hash)) == 1
 }
+func validPasswordHash(hash string) bool {
+	_, err := bcrypt.Cost([]byte(hash))
+	return err == nil
+}
+func passwordMatches(password, passwordHash, legacyHash string) bool {
+	if passwordHash != "" {
+		return bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) == nil
+	}
+	return matches(password, legacyHash)
+}
+func (h *Hub) verifyAdminPassword(password string) bool {
+	return passwordMatches(password, h.cfg.AdminPasswordHash, h.cfg.AdminHash)
+}
+func (h *Hub) verifyViewerPassword(password string) bool {
+	return passwordMatches(password, h.cfg.ViewerPasswordHash, h.cfg.ViewerHash)
+}
 func random() string {
 	var b [32]byte
 	if _, e := rand.Read(b[:]); e != nil {
@@ -113,7 +132,9 @@ func validHash(s string) bool {
 }
 func newHub(c Config) (*Hub, error) {
 	u, e := url.Parse(c.Origin)
-	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !validHash(c.AdminHash) || (c.ViewerHash != "" && (!validHash(c.ViewerHash) || c.ViewerHash == c.AdminHash)) || len(c.Nodes) == 0 || len(c.Nodes) > 64 || c.DB == "" {
+	adminAuthOK := (c.AdminPasswordHash != "" && validPasswordHash(c.AdminPasswordHash) && c.AdminHash == "") || (c.AdminPasswordHash == "" && validHash(c.AdminHash))
+	viewerAuthOK := (c.ViewerPasswordHash == "" && (c.ViewerHash == "" || validHash(c.ViewerHash))) || (c.ViewerPasswordHash != "" && validPasswordHash(c.ViewerPasswordHash) && c.ViewerHash == "")
+	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || !adminAuthOK || !viewerAuthOK || len(c.Nodes) == 0 || len(c.Nodes) > 64 || c.DB == "" {
 		return nil, errors.New("invalid config")
 	}
 	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, active: make(chan struct{}, 4), dialSSH: net.DialTimeout}
@@ -122,7 +143,9 @@ func newHub(c Config) (*Hub, error) {
 			return nil, errors.New("invalid admin TOTP configuration")
 		}
 	}
-	addresses, hashes := map[string]bool{}, map[string]bool{c.AdminHash: true, c.ViewerHash: true}
+	addresses, hashes := map[string]bool{}, map[string]bool{}
+	if c.AdminHash != "" { hashes[c.AdminHash] = true }
+	if c.ViewerHash != "" { hashes[c.ViewerHash] = true }
 	for _, n := range c.Nodes {
 		ip := net.ParseIP(n.Address)
 		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name) > 128 || addresses[ip.String()] || hashes[n.TokenHash] {
@@ -200,8 +223,10 @@ func (h *Hub) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Token string `json:"token"`
-		OTP   string `json:"otp,omitempty"`
+		Username string `json:"username,omitempty"`
+		Password string `json:"password,omitempty"`
+		Token    string `json:"token,omitempty"`
+		OTP      string `json:"otp,omitempty"`
 	}
 	if decode(w, r, &body) != nil {
 		fail(w, 400, "invalid request")
@@ -221,10 +246,19 @@ func (h *Hub) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	role := ""
-	if matches(body.Token, h.cfg.AdminHash) {
-		role = "admin"
-	} else if matches(body.Token, h.cfg.ViewerHash) {
-		role = "viewer"
+	if body.Username != "" || body.Password != "" {
+		if body.Username == "admin" && h.verifyAdminPassword(body.Password) {
+			role = "admin"
+		} else if body.Username == "viewer" && h.verifyViewerPassword(body.Password) {
+			role = "viewer"
+		}
+	} else if h.cfg.AdminPasswordHash == "" && h.cfg.ViewerPasswordHash == "" {
+		// Backward compatibility for installations not yet migrated from access tokens.
+		if matches(body.Token, h.cfg.AdminHash) {
+			role = "admin"
+		} else if matches(body.Token, h.cfg.ViewerHash) {
+			role = "viewer"
+		}
 	}
 	if role == "" {
 		fail(w, 401, "invalid credential")

@@ -25,9 +25,11 @@ func (h *Hub) issueTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b struct {
-		Token string `json:"token"`
+		Password string `json:"password,omitempty"`
+		Token    string `json:"token,omitempty"`
 	}
-	if decode(w, r, &b) != nil || !matches(b.Token, h.cfg.AdminHash) {
+	valid := decode(w, r, &b) == nil && ((b.Password != "" && h.verifyAdminPassword(b.Password)) || (b.Password == "" && h.cfg.AdminPasswordHash == "" && matches(b.Token, h.cfg.AdminHash)))
+	if !valid {
 		fail(w, 401, "reauthentication required")
 		return
 	}

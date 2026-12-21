@@ -9,9 +9,9 @@ import HistoryChart from './HistoryChart.vue'
 const views=['Summary','Console','System','Network','Storage','Services','Agent','Alerts']
 const datacenterViews=['Summary','Nodes','Alerts','Events']
 const ranges=['1h','24h','7d','30d','90d','1y']
-const role=ref(''),token=ref(''),otp=ref(''),error=ref(''),nodes=ref<any[]>([]),selected=ref(''),view=ref('Summary'),events=ref<any[]>([]),alertRows=ref<any[]>([]),history=ref<any[]>([]),clusterHistory=ref<any[]>([]),theme=ref<'dark'|'light'>('dark')
+const role=ref(''),username=ref('admin'),password=ref(''),error=ref(''),nodes=ref<any[]>([]),selected=ref(''),view=ref('Summary'),events=ref<any[]>([]),alertRows=ref<any[]>([]),history=ref<any[]>([]),clusterHistory=ref<any[]>([]),theme=ref<'dark'|'light'>('dark')
 const range=ref('1h'),windowStart=ref(0),windowEnd=ref(0),bucketStep=ref(5000),search=ref(''),treeOpen=ref(false),clusterOpen=ref(true),tasksOpen=ref(false),firstLoad=ref(true),historyLoading=ref(false),lastRefresh=ref(0),refreshing=ref(false),authBusy=ref(false),booting=ref(true)
-const terminalEl=ref<HTMLElement|null>(null),consoleToken=ref(''),consoleState=ref('Disconnected'),consoleError=ref(''),consoleBusy=ref(false)
+const terminalEl=ref<HTMLElement|null>(null),consolePassword=ref(''),consoleState=ref('Disconnected'),consoleError=ref(''),consoleBusy=ref(false)
 const filteredNodes=computed(()=>nodes.value.filter(n=>(n.name+' '+n.address).toLowerCase().includes(search.value.trim().toLowerCase())))
 const node=computed(()=>nodes.value.find(n=>n.id===selected.value)),sample=computed(()=>node.value?.sample)
 const fresh=computed(()=>nodes.value.filter(n=>n.state==='fresh'))
@@ -61,9 +61,9 @@ function applyTheme(){document.documentElement.dataset.theme=theme.value;try{loc
 function toggleTheme(){theme.value=theme.value==='dark'?'light':'dark';applyTheme()}
 function viewIcon(v:string){const icons:Record<string,string>={Summary:'summary',Nodes:'node',Console:'console',System:'system',Network:'network',Storage:'storage',Services:'services',Agent:'agent',Alerts:'alerts',Events:'tasks'};return icons[v]||'summary'}
 function closeConsole(){
- consoleEpoch++;const old=ws;ws=undefined;old?.close();observer?.disconnect();observer=undefined;cancelAnimationFrame(fitFrame);term?.dispose();term=undefined;consoleState.value='Disconnected';consoleToken.value='';consoleError.value=''
+ consoleEpoch++;const old=ws;ws=undefined;old?.close();observer?.disconnect();observer=undefined;cancelAnimationFrame(fitFrame);term?.dispose();term=undefined;consoleState.value='Disconnected';consolePassword.value='';consoleError.value=''
 }
-function resetSession(){epoch++;closeConsole();role.value='';nodes.value=[];history.value=[];clusterHistory.value=[];events.value=[];alertRows.value=[];selected.value='';view.value='Summary';range.value='1h';search.value='';treeOpen.value=false;clusterOpen.value=true;tasksOpen.value=false;firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;clusterHistoryAt=0;error.value='';otp.value='';token.value=''}
+function resetSession(){epoch++;closeConsole();role.value='';nodes.value=[];history.value=[];clusterHistory.value=[];events.value=[];alertRows.value=[];selected.value='';view.value='Summary';range.value='1h';search.value='';treeOpen.value=false;clusterOpen.value=true;tasksOpen.value=false;firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;clusterHistoryAt=0;error.value='';password.value='';username.value='admin'}
 async function loadClusterHistory(e:number,source:any[]){
  const targets=source.filter(n=>n.state==='fresh'&&n.sample)
  if(!targets.length){clusterHistory.value=[];clusterHistoryAt=Date.now();return}
@@ -106,7 +106,7 @@ async function refresh(){
   }
  }finally{if(refreshEpoch===e){refreshEpoch=-1;refreshing.value=false}}
 }
-async function login(){authBusy.value=true;error.value='';try{role.value=(await api('login',{token:token.value,otp:otp.value})).role;token.value='';otp.value='';await refresh()}catch(e:any){error.value=e.message}finally{authBusy.value=false}}
+async function login(){authBusy.value=true;error.value='';try{role.value=(await api('login',{username:username.value,password:password.value})).role;password.value='';await refresh()}catch(e:any){error.value=e.message}finally{authBusy.value=false}}
 async function logout(){try{await api('logout',{});resetSession()}catch(e:any){error.value=e.message}}
 async function ackAlert(id:number){try{await api('alerts/'+id+'/ack',{});epoch++;await refresh()}catch(e:any){error.value=e.message}}
 function resetHistory(){history.value=[];clusterHistory.value=[];windowStart.value=0;windowEnd.value=0;clusterHistoryAt=0;historyLoading.value=true}
@@ -117,7 +117,7 @@ async function connect(){
  const n=node.value.id,attempt=++consoleEpoch
  consoleBusy.value=true;consoleError.value='';consoleState.value='Requesting session'
  try{
-  const result=await api('nodes/'+n+'/console',{token:consoleToken.value})
+  const result=await api('nodes/'+n+'/console',{password:consolePassword.value})
   await nextTick()
   if(attempt!==consoleEpoch||!terminalEl.value||selected.value!==n||view.value!=='Console')return
   term?.dispose()
@@ -148,8 +148,8 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
   <div class="login-brand"><div class="brand-mark"><Icon name="cluster"/></div><div><strong>MADN ARM Manager</strong><small>Physical ARM infrastructure</small></div></div>
   <form @submit.prevent="login">
    <div class="login-title"><h1>Sign in</h1><p>Connect to your local ARM infrastructure</p></div>
-   <label for="token">Access token</label><input id="token" v-model="token" type="password" autocomplete="current-password" required placeholder="Enter access token">
-   <label for="otp">Authenticator code <span class="muted-text">(if enabled)</span></label><input id="otp" v-model="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code">
+   <label for="username">Username</label><input id="username" v-model="username" type="text" autocomplete="username" required placeholder="Username">
+   <label for="password">Password</label><input id="password" v-model="password" type="password" autocomplete="current-password" required placeholder="Enter password">
    <p v-if="error" role="alert" class="form-error">{{error}}</p>
    <button :disabled="authBusy" class="primary">{{authBusy?'Signing in…':'Sign in'}}</button>
   </form>
@@ -274,7 +274,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
     <section v-else-if="view==='Console'" class="panel console-panel"><div class="panel-head"><h2>Shell</h2><span class="state"><span class="dot" :class="consoleState==='Connected'?'good':consoleState==='Connection error'?'bad':'muted'"></span>{{consoleState}}</span></div>
      <p v-if="!node.console||role!=='admin'" class="empty-cell">Console unavailable for this node or role</p>
      <template v-else>
-      <form @submit.prevent="connect" class="consoleform"><label for="reauth">Confirm admin token</label><input id="reauth" type="password" autocomplete="current-password" v-model="consoleToken" required :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'"><button class="primary" :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'">Connect</button><button type="button" :disabled="consoleState==='Disconnected'" @click="closeConsole">Disconnect</button></form>
+      <form @submit.prevent="connect" class="consoleform"><label for="reauth">Confirm admin password</label><input id="reauth" type="password" autocomplete="current-password" v-model="consolePassword" required :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'"><button class="primary" :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'">Connect</button><button type="button" :disabled="consoleState==='Disconnected'" @click="closeConsole">Disconnect</button></form>
       <p v-if="consoleError" class="form-error" role="alert">{{consoleError}}</p>
       <div class="terminal-stage"><div ref="terminalEl" class="terminal" :aria-label="'SSH terminal for '+node.name"></div><div v-if="consoleState==='Disconnected'&&!term" class="terminal-empty"><Icon name="console"/><strong>Console disconnected</strong><span>Confirm your admin token to open an SSH session</span></div></div>
       <div class="console-foot">SSH · Pinned host key · Session closes when leaving this view</div>
