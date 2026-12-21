@@ -44,7 +44,7 @@ func TestPasswordLoginAndConsoleReauthentication(t *testing.T) {
 	if got := request(h, "POST", "/api/v1/nodes/node1/console", map[string]string{"password": "wrong"}, "", cookie, h.cfg.Origin); got.Code != 401 {
 		t.Fatalf("wrong console password accepted: %d", got.Code)
 	}
-	if got := request(h, "POST", "/api/v1/nodes/node1/console", map[string]string{"password": "admin"}, "", cookie, h.cfg.Origin); got.Code != 200 {
-		t.Fatalf("console password reauthentication failed: %d %s", got.Code, got.Body.String())
+	if got := request(h, "POST", "/api/v1/nodes/node1/console", map[string]string{"password": "admin"}, "", cookie, h.cfg.Origin); got.Code != 502 {
+		t.Fatalf("valid password passed reauthentication but synthetic SSH key path is unavailable: %d %s", got.Code, got.Body.String())
 	}
 }

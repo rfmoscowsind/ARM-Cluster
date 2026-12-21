@@ -11,7 +11,7 @@ const datacenterViews=['Summary','Nodes','Alerts','Events']
 const ranges=['1h','24h','7d','30d','90d','1y']
 const role=ref(''),username=ref('admin'),password=ref(''),error=ref(''),nodes=ref<any[]>([]),selected=ref(''),view=ref('Summary'),events=ref<any[]>([]),alertRows=ref<any[]>([]),history=ref<any[]>([]),clusterHistory=ref<any[]>([]),theme=ref<'dark'|'light'>('dark')
 const range=ref('1h'),windowStart=ref(0),windowEnd=ref(0),bucketStep=ref(5000),search=ref(''),treeOpen=ref(false),clusterOpen=ref(true),tasksOpen=ref(false),firstLoad=ref(true),historyLoading=ref(false),lastRefresh=ref(0),refreshing=ref(false),authBusy=ref(false),booting=ref(true)
-const terminalEl=ref<HTMLElement|null>(null),consolePassword=ref(''),consoleState=ref('Disconnected'),consoleError=ref(''),consoleBusy=ref(false)
+const terminalEl=ref<HTMLElement|null>(null),consolePassword=ref(''),consoleState=ref('Disconnected'),consoleError=ref(''),consoleBusy=ref(false),consoleResumeAvailable=ref(false)
 const filteredNodes=computed(()=>nodes.value.filter(n=>(n.name+' '+n.address).toLowerCase().includes(search.value.trim().toLowerCase())))
 const node=computed(()=>nodes.value.find(n=>n.id===selected.value)),sample=computed(()=>node.value?.sample)
 const fresh=computed(()=>nodes.value.filter(n=>n.state==='fresh'))
@@ -57,13 +57,20 @@ async function api(path:string,body?:any){
  if(!r.ok)throw new APIError(r.status,d.error||String(r.status))
  return d
 }
+const consoleSessionKey='madn-arm-console-sessions',consoleNavKey='madn-arm-console-nav'
+function readConsoleSessions():Record<string,string>{try{const v=JSON.parse(sessionStorage.getItem(consoleSessionKey)||'{}');return v&&typeof v==='object'?v:{}}catch{return {}}}
+function savedConsoleSession(id:string){return id?readConsoleSessions()[id]||'':''}
+function saveConsoleSession(id:string,sid:string){try{const v=readConsoleSessions();v[id]=sid;sessionStorage.setItem(consoleSessionKey,JSON.stringify(v))}catch{}}
+function forgetConsoleSession(id:string){try{const v=readConsoleSessions();delete v[id];sessionStorage.setItem(consoleSessionKey,JSON.stringify(v))}catch{}}
+function clearConsoleSessions(){try{sessionStorage.removeItem(consoleSessionKey);sessionStorage.removeItem(consoleNavKey)}catch{}}
+function saveConsoleNavigation(){try{sessionStorage.setItem(consoleNavKey,JSON.stringify({node:selected.value,view:view.value}))}catch{}}
 function applyTheme(){document.documentElement.dataset.theme=theme.value;try{localStorage.setItem('madn-arm-theme',theme.value)}catch{}}
 function toggleTheme(){theme.value=theme.value==='dark'?'light':'dark';applyTheme()}
 function viewIcon(v:string){const icons:Record<string,string>={Summary:'summary',Nodes:'node',Console:'console',System:'system',Network:'network',Storage:'storage',Services:'services',Agent:'agent',Alerts:'alerts',Events:'tasks'};return icons[v]||'summary'}
 function closeConsole(){
  consoleEpoch++;const old=ws;ws=undefined;old?.close();observer?.disconnect();observer=undefined;cancelAnimationFrame(fitFrame);term?.dispose();term=undefined;consoleState.value='Disconnected';consolePassword.value='';consoleError.value=''
 }
-function resetSession(){epoch++;closeConsole();role.value='';nodes.value=[];history.value=[];clusterHistory.value=[];events.value=[];alertRows.value=[];selected.value='';view.value='Summary';range.value='1h';search.value='';treeOpen.value=false;clusterOpen.value=true;tasksOpen.value=false;firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;clusterHistoryAt=0;error.value='';password.value='';username.value='admin'}
+function resetSession(){epoch++;closeConsole();clearConsoleSessions();consoleResumeAvailable.value=false;role.value='';nodes.value=[];history.value=[];clusterHistory.value=[];events.value=[];alertRows.value=[];selected.value='';view.value='Summary';range.value='1h';search.value='';treeOpen.value=false;clusterOpen.value=true;tasksOpen.value=false;firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;clusterHistoryAt=0;error.value='';password.value='';username.value='admin'}
 async function loadClusterHistory(e:number,source:any[]){
  const targets=source.filter(n=>n.state==='fresh'&&n.sample)
  if(!targets.length){clusterHistory.value=[];clusterHistoryAt=Date.now();return}
@@ -111,34 +118,77 @@ async function logout(){try{await api('logout',{});resetSession()}catch(e:any){e
 async function ackAlert(id:number){try{await api('alerts/'+id+'/ack',{});epoch++;await refresh()}catch(e:any){error.value=e.message}}
 function resetHistory(){history.value=[];clusterHistory.value=[];windowStart.value=0;windowEnd.value=0;clusterHistoryAt=0;historyLoading.value=true}
 function setRange(r:string){if(range.value===r)return;epoch++;range.value=r;resetHistory();refresh()}
-function choose(id:string,v='Summary'){epoch++;closeConsole();selected.value=id;view.value=v;if(id&&!filteredNodes.value.some(n=>n.id===id))search.value='';treeOpen.value=false;resetHistory();refresh()}
+function choose(id:string,v='Summary'){epoch++;closeConsole();selected.value=id;view.value=v;consoleResumeAvailable.value=v==='Console'&&Boolean(savedConsoleSession(id));if(id&&!filteredNodes.value.some(n=>n.id===id))search.value='';treeOpen.value=false;saveConsoleNavigation();resetHistory();refresh()}
 async function connect(){
- if(role.value!=='admin'||!node.value?.console||consoleBusy.value||ws)return
- const n=node.value.id,attempt=++consoleEpoch
- consoleBusy.value=true;consoleError.value='';consoleState.value='Requesting session'
+  if(role.value!=='admin'||!node.value?.console||consoleBusy.value||ws)return
+  const n=node.value.id,attempt=++consoleEpoch
+  consoleBusy.value=true;consoleError.value='';consoleState.value='Requesting session'
+  try{
+   let result:any
+   const existing=savedConsoleSession(n)
+   if(existing){
+    try{result=await api('console/'+encodeURIComponent(existing)+'/attach',{});consoleResumeAvailable.value=true}
+    catch(e:any){
+     if(e instanceof APIError&&[404,409,410].includes(e.status)){
+      forgetConsoleSession(n);consoleResumeAvailable.value=false;consoleState.value='Disconnected'
+      consoleError.value='Previous shell expired. Enter the admin password to start a new session.'
+      return
+     }
+     throw e
+    }
+   }else{
+    if(!consolePassword.value){consoleState.value='Disconnected';consoleError.value='Enter the admin password to start a new SSH session';return}
+    result=await api('nodes/'+n+'/console',{password:consolePassword.value})
+    if(result.session_id)saveConsoleSession(n,result.session_id)
+    consoleResumeAvailable.value=Boolean(result.session_id)
+   }
+   await nextTick()
+   if(attempt!==consoleEpoch||!terminalEl.value||selected.value!==n||view.value!=='Console')return
+   term?.dispose()
+   const terminal=new Terminal({fontSize:13,fontFamily:'ui-monospace, SFMono-Regular, Consolas, monospace',rows:24,cols:80,theme:{background:'#19212a',foreground:'#e2e8ee',cursor:'#9cc9ff'},scrollback:3000})
+   const fit=new FitAddon();terminal.loadAddon(fit);term=terminal;terminal.open(terminalEl.value)
+   const resize=()=>{if(term!==terminal)return;const d=fit.proposeDimensions();if(d){const cols=Math.max(20,Math.min(300,d.cols)),rows=Math.max(8,Math.min(200,d.rows));if(cols!==terminal.cols||rows!==terminal.rows)terminal.resize(cols,rows)}}
+   observer=new ResizeObserver(()=>{cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(resize)})
+   observer.observe(terminalEl.value);resize()
+   const socket=new WebSocket('wss://'+location.host+'/api/v1/console')
+   ws=socket;socket.binaryType='arraybuffer';consoleState.value='Connecting'
+   const sendSize=()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'resize',rows:terminal.rows,cols:terminal.cols}))}
+   socket.onopen=()=>{if(ws===socket){socket.send(JSON.stringify({ticket:result.ticket}));sendSize()}}
+   socket.onmessage=e=>{if(ws===socket){const first=consoleState.value!=='Connected';consoleState.value='Connected';terminal.write(new Uint8Array(e.data));if(first){resize();terminal.focus()}}}
+   socket.onclose=()=>{if(ws===socket){ws=undefined;observer?.disconnect();observer=undefined;if(consoleState.value==='Connecting'){consoleError.value='SSH connection closed before the shell was ready';consoleState.value='Connection error'}else if(consoleState.value!=='Connection error'){consoleState.value='Disconnected'}}}
+   socket.onerror=()=>{if(ws===socket){consoleState.value='Connection error';consoleError.value='WebSocket connection failed'}}
+   terminal.onData(data=>{if(ws===socket&&consoleState.value==='Connected'&&socket.readyState===WebSocket.OPEN&&socket.bufferedAmount<65536)socket.send(new TextEncoder().encode(data))})
+   terminal.onResize(sendSize)
+  }catch(e:any){if(attempt===consoleEpoch){consoleState.value='Connection error';consoleError.value=e.message}}
+  finally{consolePassword.value='';consoleBusy.value=false}
+ }
+ function detachConsole(){closeConsole();consoleResumeAvailable.value=Boolean(savedConsoleSession(selected.value))}
+ async function endConsole(){
+  const id=selected.value,sid=savedConsoleSession(id)
+  closeConsole();forgetConsoleSession(id);consoleResumeAvailable.value=false
+  if(sid){try{await api('console/'+encodeURIComponent(sid)+'/end',{})}catch(e:any){consoleError.value=e.message}}
+  consoleState.value='Disconnected'
+ }
+onMounted(async()=>{
+ try{const saved=localStorage.getItem('madn-arm-theme');if(saved==='light'||saved==='dark')theme.value=saved}catch{}
+ applyTheme()
  try{
-  const result=await api('nodes/'+n+'/console',{password:consolePassword.value})
-  await nextTick()
-  if(attempt!==consoleEpoch||!terminalEl.value||selected.value!==n||view.value!=='Console')return
-  term?.dispose()
-  const terminal=new Terminal({fontSize:13,fontFamily:'ui-monospace, SFMono-Regular, Consolas, monospace',rows:24,cols:80,theme:{background:'#19212a',foreground:'#e2e8ee',cursor:'#9cc9ff'}})
-  const fit=new FitAddon();terminal.loadAddon(fit);term=terminal;terminal.open(terminalEl.value)
-  const resize=()=>{if(term!==terminal)return;const d=fit.proposeDimensions();if(d){const cols=Math.max(20,Math.min(300,d.cols)),rows=Math.max(8,Math.min(200,d.rows));if(cols!==terminal.cols||rows!==terminal.rows)terminal.resize(cols,rows)}}
-  observer=new ResizeObserver(()=>{cancelAnimationFrame(fitFrame);fitFrame=requestAnimationFrame(resize)})
-  observer.observe(terminalEl.value);resize()
-  const socket=new WebSocket('wss://'+location.host+'/api/v1/console')
-  ws=socket;socket.binaryType='arraybuffer';consoleState.value='Connecting'
-  const sendSize=()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'resize',rows:terminal.rows,cols:terminal.cols}))}
-  socket.onopen=()=>{if(ws===socket){socket.send(JSON.stringify({ticket:result.ticket}));sendSize()}}
-  socket.onmessage=e=>{if(ws===socket){const first=consoleState.value!=='Connected';consoleState.value='Connected';terminal.write(new Uint8Array(e.data));if(first){resize();terminal.focus()}}}
-  socket.onclose=()=>{if(ws===socket){ws=undefined;observer?.disconnect();observer=undefined;if(consoleState.value==='Connecting'){consoleError.value='SSH connection closed before the shell was ready';consoleState.value='Connection error'}else if(consoleState.value!=='Connection error'){consoleState.value='Disconnected'}}}
-  socket.onerror=()=>{if(ws===socket){consoleState.value='Connection error';consoleError.value='WebSocket connection failed'}}
-  terminal.onData(data=>{if(ws===socket&&consoleState.value==='Connected'&&socket.readyState===WebSocket.OPEN&&socket.bufferedAmount<65536)socket.send(new TextEncoder().encode(data))})
-  terminal.onResize(sendSize)
- }catch(e:any){if(attempt===consoleEpoch){consoleState.value='Connection error';consoleError.value=e.message}}
- finally{consolePassword.value='';consoleBusy.value=false}
-}
-onMounted(async()=>{try{const saved=localStorage.getItem('madn-arm-theme');if(saved==='light'||saved==='dark')theme.value=saved}catch{}applyTheme();try{role.value=(await api('me')).role;await refresh()}catch{}finally{booting.value=false}timer=setInterval(refresh,5000)})
+  role.value=(await api('me')).role
+  try{
+   const nav=JSON.parse(sessionStorage.getItem(consoleNavKey)||'null')
+   if(nav&&typeof nav.node==='string'&&typeof nav.view==='string'&&(views.includes(nav.view)||datacenterViews.includes(nav.view))){
+    selected.value=nav.node;view.value=nav.view
+    consoleResumeAvailable.value=nav.view==='Console'&&Boolean(savedConsoleSession(nav.node))
+   }
+  }catch{}
+  await refresh()
+  if(view.value==='Console'&&selected.value&&savedConsoleSession(selected.value)){
+   await nextTick()
+   await connect()
+  }
+ }catch{}finally{booting.value=false}
+ timer=setInterval(refresh,5000)
+})
 onUnmounted(()=>{clearInterval(timer);closeConsole()})
 </script>
 <template>
@@ -274,10 +324,10 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
     <section v-else-if="view==='Console'" class="panel console-panel"><div class="panel-head"><h2>Shell</h2><span class="state"><span class="dot" :class="consoleState==='Connected'?'good':consoleState==='Connection error'?'bad':'muted'"></span>{{consoleState}}</span></div>
      <p v-if="!node.console||role!=='admin'" class="empty-cell">Console unavailable for this node or role</p>
      <template v-else>
-      <form @submit.prevent="connect" class="consoleform"><label for="reauth">Confirm admin password</label><input id="reauth" type="password" autocomplete="current-password" v-model="consolePassword" required :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'"><button class="primary" :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'">Connect</button><button type="button" :disabled="consoleState==='Disconnected'" @click="closeConsole">Disconnect</button></form>
+      <form @submit.prevent="connect" class="consoleform"><template v-if="!consoleResumeAvailable"><label for="reauth">Confirm admin password</label><input id="reauth" type="password" autocomplete="current-password" v-model="consolePassword" required :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'"></template><button class="primary" :disabled="consoleBusy||consoleState==='Connecting'||consoleState==='Connected'">{{consoleResumeAvailable?'Resume session':'Connect'}}</button><button type="button" :disabled="consoleState!=='Connected'" @click="detachConsole">Detach</button><button type="button" :disabled="!savedConsoleSession(selected)" @click="endConsole">End session</button></form>
       <p v-if="consoleError" class="form-error" role="alert">{{consoleError}}</p>
-      <div class="terminal-stage"><div ref="terminalEl" class="terminal" :aria-label="'SSH terminal for '+node.name"></div><div v-if="consoleState==='Disconnected'&&!term" class="terminal-empty"><Icon name="console"/><strong>Console disconnected</strong><span>Confirm your admin token to open an SSH session</span></div></div>
-      <div class="console-foot">SSH · Pinned host key · Session closes when leaving this view</div>
+      <div class="terminal-stage"><div ref="terminalEl" class="terminal" :aria-label="'SSH terminal for '+node.name"></div><div v-if="consoleState==='Disconnected'&&!term" class="terminal-empty"><Icon name="console"/><strong>Console disconnected</strong><span>{{consoleResumeAvailable?'Resume the existing shell':'Confirm admin password to open an SSH session'}}</span></div></div>
+      <div class="console-foot">SSH · Pinned host key · Detached sessions resume for 30 min · 60 min maximum</div>
      </template>
     </section>
    </template>
