@@ -13,9 +13,9 @@ func TestPasswordLoginAndConsoleReauthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	h, err := newHub(Config{
-		Origin: "https://lab.example",
+		Origin:            "https://lab.example",
 		AdminPasswordHash: string(hash),
-		DB: filepath.Join(t.TempDir(), "password.db"),
+		DB:                filepath.Join(t.TempDir(), "password.db"),
 		Nodes: []Node{{
 			ID: "node1", Name: "Node 1", Address: "192.168.0.2",
 			TokenHash: digest("agent"), SSHUser: "madnops",

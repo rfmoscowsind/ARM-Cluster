@@ -35,18 +35,18 @@ type Node struct {
 	SSHFingerprint string `json:"ssh_fingerprint"`
 }
 type Config struct {
-	Listen     string `json:"listen"`
-	Origin     string `json:"origin"`
-	Cert       string `json:"cert"`
-	Key        string `json:"key"`
-	DB         string `json:"db"`
-	Web        string `json:"web"`
-	AdminHash         string `json:"admin_hash,omitempty"`
-	AdminPasswordHash string `json:"admin_password_hash,omitempty"`
-	AdminTOTP         string `json:"admin_totp,omitempty"`
-	ViewerHash        string `json:"viewer_hash,omitempty"`
+	Listen             string `json:"listen"`
+	Origin             string `json:"origin"`
+	Cert               string `json:"cert"`
+	Key                string `json:"key"`
+	DB                 string `json:"db"`
+	Web                string `json:"web"`
+	AdminHash          string `json:"admin_hash,omitempty"`
+	AdminPasswordHash  string `json:"admin_password_hash,omitempty"`
+	AdminTOTP          string `json:"admin_totp,omitempty"`
+	ViewerHash         string `json:"viewer_hash,omitempty"`
 	ViewerPasswordHash string `json:"viewer_password_hash,omitempty"`
-	Nodes      []Node `json:"nodes"`
+	Nodes              []Node `json:"nodes"`
 }
 type Session struct {
 	Role    string
@@ -144,8 +144,12 @@ func newHub(c Config) (*Hub, error) {
 		}
 	}
 	addresses, hashes := map[string]bool{}, map[string]bool{}
-	if c.AdminHash != "" { hashes[c.AdminHash] = true }
-	if c.ViewerHash != "" { hashes[c.ViewerHash] = true }
+	if c.AdminHash != "" {
+		hashes[c.AdminHash] = true
+	}
+	if c.ViewerHash != "" {
+		hashes[c.ViewerHash] = true
+	}
 	for _, n := range c.Nodes {
 		ip := net.ParseIP(n.Address)
 		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name) > 128 || addresses[ip.String()] || hashes[n.TokenHash] {
