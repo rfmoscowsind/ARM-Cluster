@@ -186,3 +186,6 @@ dt:last-of-type,dd:last-child{border-bottom:0}
 
 .pagehead>div:first-child{min-width:0;overflow-wrap:anywhere}.chart{height:248px;max-height:none;min-height:0}.chart text{font-size:11px}.stats strong{overflow-wrap:anywhere}.page-actions{flex-shrink:0}
 @media(max-width:760px){.pagehead>div:first-child{flex:1}.chart{height:248px;min-height:0}.chart-legend{gap:10px}}
+
+/* Fit the console to the actual workspace, including the collapsible task drawer. */
+.console-view{display:flex;flex-direction:column}.console-view>.pagehead,.console-view>.statusline,.console-view>.notice{flex:none}.console-view .console-panel{flex:1 0 auto;margin-bottom:0;min-height:0}.console-view .console-panel>.sectionhead,.console-view .consoleform,.console-view .console-foot,.console-view .form-error{flex:none}.console-view .terminal-stage{flex:1 0 240px;height:auto;min-height:240px}.console-view .terminal{position:absolute;inset:0}

@@ -53,7 +53,7 @@ async function api(path:string,body?:any){
 function closeConsole(){
  consoleEpoch++;const old=ws;ws=undefined;old?.close();observer?.disconnect();observer=undefined;cancelAnimationFrame(fitFrame);term?.dispose();term=undefined;consoleState.value='Disconnected';consoleToken.value='';consoleError.value=''
 }
-function resetSession(){epoch++;closeConsole();role.value='';nodes.value=[];history.value=[];events.value=[];alertRows.value=[];selected.value='';firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;error.value='';otp.value='';token.value=''}
+function resetSession(){epoch++;closeConsole();role.value='';nodes.value=[];history.value=[];events.value=[];alertRows.value=[];selected.value='';view.value='Summary';range.value='1h';search.value='';treeOpen.value=false;tasksOpen.value=false;firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;error.value='';otp.value='';token.value=''}
 async function refresh(){
  if(!role.value||refreshEpoch===epoch)return
  const e=epoch;refreshEpoch=e;refreshing.value=true
@@ -79,7 +79,7 @@ async function logout(){try{await api('logout',{});resetSession()}catch(e:any){e
 async function ackAlert(id:number){try{await api('alerts/'+id+'/ack',{});epoch++;await refresh()}catch(e:any){error.value=e.message}}
 function resetHistory(){history.value=[];windowStart.value=0;windowEnd.value=0;historyLoading.value=true}
 function setRange(r:string){if(range.value===r)return;epoch++;range.value=r;resetHistory();refresh()}
-function choose(id:string,v='Summary'){epoch++;closeConsole();selected.value=id;view.value=v;treeOpen.value=false;resetHistory();refresh()}
+function choose(id:string,v='Summary'){epoch++;closeConsole();selected.value=id;view.value=v;if(id&&!filteredNodes.value.some(n=>n.id===id))search.value='';treeOpen.value=false;resetHistory();refresh()}
 async function connect(){
  if(role.value!=='admin'||!node.value?.console||consoleBusy.value||ws)return
  const n=node.value.id,attempt=++consoleEpoch
@@ -147,7 +147,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
    <footer><span class="dot" :class="error?'warn':lastRefresh?'good':'muted'"></span>Manager · 5s refresh</footer>
   </aside>
   <nav v-if="selected" aria-label="Node views"><div class="nav-heading">Node workspace</div><button v-for="v in views" :key="v" :aria-label="v" :class="{active:view===v}" :aria-current="view===v?'page':undefined" @click="choose(selected,v)"><Icon :name="v.toLowerCase()"/>{{v}}<span v-if="v==='Alerts'&&nodeAlerts.some(a=>!a.resolved)" class="nav-count">{{nodeAlerts.filter(a=>!a.resolved).length}}</span></button></nav>
-  <main>
+  <main :class="{'console-view':selected&&view==='Console'&&role==='admin'&&node?.console}">
    <div class="pagehead"><div><div class="crumb">Datacenter <span v-if="node"> / {{node.name}}</span></div><h1>{{node?node.name+' · '+view:'Datacenter overview'}}</h1><p class="page-subtitle">{{node?node.address+' · '+(sample?.arch||'Physical node'):'Physical ARM nodes and infrastructure health'}}</p></div><div class="page-actions"><button v-if="node&&role==='admin'&&node.console&&view!=='Console'" @click="choose(selected,'Console')"><Icon name="console"/>SSH Console</button><button class="icon-button" :disabled="refreshing" aria-label="Refresh telemetry" title="Refresh telemetry" @click="refresh"><Icon name="refresh"/></button></div></div>
    <div v-if="error" class="notice danger" role="alert">{{error}}. Displayed data may be stale.</div>
    <div v-if="firstLoad" class="empty-panel" role="status">Loading infrastructure…</div>
