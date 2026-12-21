@@ -10,3 +10,6 @@
 config.json
 agent.json
 .env
+
+__pycache__/
+*.pyc
