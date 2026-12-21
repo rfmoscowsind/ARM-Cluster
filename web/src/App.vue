@@ -193,7 +193,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
   </nav>
   <main :class="{'console-view':selected&&view==='Console'&&role==='admin'&&node?.console}">
    <div class="pagehead">
-    <div class="page-title">
+    <div v-if="selected || view !== 'Summary'" class="page-title">
      <div class="crumb"><span>Datacenter</span><Icon name="right"/><span v-if="selected">ARM Cluster</span><Icon v-if="selected" name="right"/><span>{{selected?node?.name:view}}</span></div>
      <h1>{{selected?node?.name+' · '+view:view==='Summary'?'Datacenter overview':view}}</h1>
      <p class="page-subtitle">{{selected?node?.address+' · '+(sample?.arch||'Physical node'):'MADN ARM Cluster · Physical node infrastructure'}}</p>
