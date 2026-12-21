@@ -2,29 +2,49 @@
 import {ref,computed,onMounted,onUnmounted,nextTick} from 'vue'
 import {Terminal} from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
-const role=ref(''),token=ref(''),error=ref(''),nodes=ref<any[]>([]),selected=ref(''),view=ref('Summary'),events=ref<any[]>([]),history=ref<any[]>([]),terminalEl=ref<HTMLElement|null>(null),consoleToken=ref(''),consoleState=ref('Disconnected'),busy=ref(false)
+const role=ref(''),token=ref(''),otp=ref(''),error=ref(''),nodes=ref<any[]>([]),selected=ref(''),view=ref('Summary'),events=ref<any[]>([]),history=ref<any[]>([]),terminalEl=ref<HTMLElement|null>(null),consoleToken=ref(''),consoleState=ref('Disconnected'),busy=ref(false)
 const range=ref('1h'),windowStart=ref(0),windowEnd=ref(0),bucketStep=ref(5000),search=ref('')
 const filteredNodes=computed(()=>nodes.value.filter(n=>(n.name+' '+n.address).toLowerCase().includes(search.value.toLowerCase())))
 const node=computed(()=>nodes.value.find(n=>n.id===selected.value)),sample=computed(()=>node.value?.sample)
-let timer:any,ws:WebSocket|undefined,term:Terminal|undefined,epoch=0
+let timer:any,ws:WebSocket|undefined,term:Terminal|undefined,epoch=0,consoleEpoch=0,refreshEpoch=-1
 const mib=(n:any)=>n==null?'—':(n/1048576).toFixed(0)+' MiB'
 const pct=(a:any,b:any)=>b>0&&a!=null?(100*a/b).toFixed(1)+'%':'—'
 const num=(n:any,unit='')=>n==null?'—':Number(n).toFixed(1)+unit
 const stamp=(n:any)=>n?new Date(n).toLocaleString():'Never'
 async function api(path:string,body?:any){let r=await fetch('/api/v1/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let d=await r.json();if(!r.ok)throw Error(d.error||r.status);return d}
-async function refresh(){if(!role.value)return;let e=epoch;try{const [n,a]=await Promise.all([api('nodes'),api('events')]);if(e!==epoch)return;nodes.value=n;events.value=a;if(selected.value&&view.value==='Summary'){const id=selected.value;const h=await api('nodes/'+id+'/history?range='+range.value);if(e===epoch&&id===selected.value){history.value=h.points;windowStart.value=h.start;windowEnd.value=h.end;bucketStep.value=h.step}}error.value=''}catch(err:any){if(e===epoch)error.value=err.message}}
-async function login(){busy.value=true;try{role.value=(await api('login',{token:token.value})).role;token.value='';await refresh()}catch(e:any){error.value=e.message}finally{busy.value=false}}
-function closeConsole(){ws?.close();ws=undefined;term?.dispose();term=undefined;consoleState.value='Disconnected';consoleToken.value=''}
+async function refresh(){if(!role.value||refreshEpoch===epoch)return;let e=epoch;refreshEpoch=e;try{const [n,a]=await Promise.all([api('nodes'),api('events')]);if(e!==epoch)return;nodes.value=n;events.value=a;if(selected.value&&view.value==='Summary'){const id=selected.value;const h=await api('nodes/'+id+'/history?range='+range.value);if(e===epoch&&id===selected.value){history.value=h.points;windowStart.value=h.start;windowEnd.value=h.end;bucketStep.value=h.step}}error.value=''}catch(err:any){if(e===epoch)error.value=err.message}finally{if(refreshEpoch===e)refreshEpoch=-1}}
+async function login(){busy.value=true;try{role.value=(await api('login',{token:token.value,otp:otp.value})).role;token.value='';otp.value='';await refresh()}catch(e:any){error.value=e.message}finally{busy.value=false}}
+function closeConsole(){consoleEpoch++;const old=ws;ws=undefined;old?.close();term?.dispose();term=undefined;consoleState.value='Disconnected';consoleToken.value=''}
 async function logout(){try{await api('logout',{});epoch++;closeConsole();role.value='';nodes.value=[];history.value=[];selected.value='';error.value=''}catch(e:any){error.value=e.message}}
 function setRange(r:string){epoch++;range.value=r;history.value=[];refresh()}
 function choose(id:string,v='Summary'){epoch++;closeConsole();selected.value=id;view.value=v;history.value=[];refresh()}
 function pathFor(field:string){const data=history.value;const min=windowStart.value,max=windowEnd.value;let d='',start=true,prev=0;for(const s of data){const v=s[field];if(v==null){start=true;continue}if(prev&&s.at-prev>bucketStep.value*2)start=true;prev=s.at;const x=36+Math.max(0,Math.min(1,max===min?0:(s.at-min)/(max-min)))*704;const y=190-Math.max(0,Math.min(100,v))*1.6;d+=(start?'M':'L')+x.toFixed(1)+' '+y.toFixed(1)+' ';start=false}return d}
-async function connect(){if(!node.value?.console||busy.value)return;busy.value=true;try{const n=node.value.id;const result=await api('nodes/'+n+'/console',{token:consoleToken.value});consoleToken.value='';await nextTick();if(!terminalEl.value||selected.value!==n||view.value!=='Console')return;term?.dispose();term=new Terminal({fontSize:13,rows:24,cols:80,theme:{background:'#14191e',foreground:'#d7e1e8'}});term.open(terminalEl.value);ws=new WebSocket('wss://'+location.host+'/api/v1/console');ws.binaryType='arraybuffer';const socket=ws;socket.onopen=()=>{socket.send(JSON.stringify({ticket:result.ticket}));consoleState.value='Connecting'};socket.onmessage=e=>{consoleState.value='SSH output received';term?.write(new Uint8Array(e.data))};socket.onclose=()=>{if(ws===socket)consoleState.value='Disconnected'};socket.onerror=()=>{consoleState.value='Connection error'};term.onData(data=>{if(socket.readyState===WebSocket.OPEN)socket.send(new TextEncoder().encode(data))})}catch(e:any){error.value=e.message}finally{busy.value=false}}
+async function connect(){
+ if(!node.value?.console||busy.value||ws)return
+ const n=node.value.id,attempt=++consoleEpoch
+ busy.value=true;consoleState.value='Requesting session'
+ try{
+ const result=await api('nodes/'+n+'/console',{token:consoleToken.value});consoleToken.value=''
+ await nextTick()
+ if(attempt!==consoleEpoch||!terminalEl.value||selected.value!==n||view.value!=='Console')return
+ term?.dispose();const terminal=new Terminal({fontSize:13,rows:24,cols:80,theme:{background:'#14191e',foreground:'#d7e1e8'}})
+ term=terminal;terminal.open(terminalEl.value)
+ const socket=new WebSocket('wss://'+location.host+'/api/v1/console')
+ ws=socket;socket.binaryType='arraybuffer';consoleState.value='Connecting'
+ socket.onopen=()=>{if(ws===socket)socket.send(JSON.stringify({ticket:result.ticket}))}
+ socket.onmessage=e=>{if(ws===socket){consoleState.value='Connected';terminal.write(new Uint8Array(e.data))}}
+ socket.onclose=()=>{if(ws===socket){ws=undefined;consoleState.value='Disconnected'}}
+ socket.onerror=()=>{if(ws===socket)consoleState.value='Connection error'}
+ terminal.onData(data=>{if(ws===socket&&socket.readyState===WebSocket.OPEN&&socket.bufferedAmount<65536)socket.send(new TextEncoder().encode(data))})
+ terminal.onResize(({rows,cols})=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'resize',rows,cols}))})
+ }catch(e:any){if(attempt===consoleEpoch){consoleState.value='Connection error';error.value=e.message}}finally{busy.value=false}
+}
+
 onMounted(async()=>{try{role.value=(await api('me')).role;await refresh()}catch{}timer=setInterval(refresh,5000)})
 onUnmounted(()=>{clearInterval(timer);closeConsole()})
 </script>
 <template>
-<div v-if="!role" class="login"><form @submit.prevent="login"><div class="brand"><i></i>MADN ARM Manager</div><h1>Sign in</h1><p>Local infrastructure access</p><label for="token">Access token</label><input id="token" v-model="token" type="password" autocomplete="current-password" required><button :disabled="busy" class="primary">Sign in</button><p v-if="error" role="alert" class="bad">{{error}}</p><small>Lab build · private network only</small></form></div>
+<div v-if="!role" class="login"><form @submit.prevent="login"><div class="brand"><i></i>MADN ARM Manager</div><h1>Sign in</h1><p>Local infrastructure access</p><label for="token">Access token</label><input id="token" v-model="token" type="password" autocomplete="current-password" required><label for="otp">Authenticator code (if enabled)</label><input id="otp" v-model="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"><button :disabled="busy" class="primary">Sign in</button><p v-if="error" role="alert" class="bad">{{error}}</p><small>Lab build · private network only</small></form></div>
 <div v-else class="app">
 <header><div class="brand"><i></i>MADN ARM Manager <small>Lab</small></div><div class="head-actions"><span>{{role}}</span><button @click="logout">Sign out</button></div></header>
 <div class="work">
@@ -50,7 +70,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
 <section v-else-if="view==='Services'"><h2>Reported service state</h2><p class="note">Read-only systemd snapshot · {{stamp(sample?.services_at)}}</p><p v-if="!sample?.services||!Object.keys(sample.services).length">Service data unavailable</p><div class="tablewrap" v-else><table><thead><tr><th>Unit</th><th>Last reported state</th></tr></thead><tbody><tr v-for="(status,name) in sample.services" :key="name"><td>{{name}}</td><td>{{status}}</td></tr></tbody></table></div></section>
 <section v-else-if="view==='Alerts'"><h2>Current conditions</h2><p class="note">Derived from the latest sample; not persistent alert history</p><p v-if="!node.alerts?.length">No conditions reported</p><div class="tablewrap" v-else><table><thead><tr><th>Severity</th><th>Condition</th></tr></thead><tbody><tr v-for="(condition,i) in node.alerts" :key="i"><td>{{condition.severity}}</td><td>{{condition.message}}</td></tr></tbody></table></div></section>
 <section v-else-if="view==='Agent'"><h2>Telemetry agent</h2><dl><dt>State</dt><dd>{{node.state}}</dd><dt>Latest sample</dt><dd>{{stamp(sample?.at)}}</dd><dt>Sequence</dt><dd>{{sample?.seq||'—'}}</dd><dt>Transport</dt><dd>HTTPS push</dd><dt>Remote execution</dt><dd>Disabled</dd></dl></section>
-<section v-else-if="view==='Console'"><h2>SSH console</h2><p>{{consoleState}}</p><p v-if="!node.console||role!=='admin'">Console unavailable for this node or role</p><form v-else @submit.prevent="connect" class="consoleform"><label for="reauth">Confirm admin token</label><input id="reauth" type="password" v-model="consoleToken" required><button class="primary" :disabled="busy">Connect</button><button type="button" @click="closeConsole">Disconnect</button></form><div ref="terminalEl" class="terminal"></div></section>
+<section v-else-if="view==='Console'"><h2>SSH console</h2><p>{{consoleState}}</p><p v-if="!node.console||role!=='admin'">Console unavailable for this node or role</p><form v-else @submit.prevent="connect" class="consoleform"><label for="reauth">Confirm admin token</label><input id="reauth" type="password" v-model="consoleToken" required><button class="primary" :disabled="busy||consoleState==='Connecting'||consoleState==='Connected'">Connect</button><button type="button" @click="closeConsole">Disconnect</button></form><div ref="terminalEl" class="terminal"></div></section>
 </template>
 </main></div>
 <section class="tasks"><h2>Task history</h2><div class="tablewrap"><table><thead><tr><th>Time</th><th>Actor</th><th>Event</th><th>Node</th></tr></thead><tbody><tr v-for="(e,i) in events.slice(0,8)" :key="i"><td>{{stamp(e.at)}}</td><td>{{e.actor}}</td><td>{{e.kind}}</td><td>{{e.node||'—'}}</td></tr><tr v-if="!events.length"><td colspan="4">No events</td></tr></tbody></table></div></section>

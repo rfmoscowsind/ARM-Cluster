@@ -103,7 +103,7 @@ func serviceStates() map[string]string {
 	names:=[]string{"ssh.service","NetworkManager.service","chrony.service","dns-server.service","madn-arm-agent.service"}
 	args:=append([]string{"show","--no-pager","--property=Id,LoadState,ActiveState"},names...)
 	out,err:=exec.CommandContext(ctx,"systemctl",args...).Output()
-	if err!=nil || len(out)>65536{return nil}
+	if ctx.Err()!=nil || len(out)==0 || len(out)>65536{return nil};_ = err
 	return parseServices(string(out))
 }
 func parseServices(raw string) map[string]string{

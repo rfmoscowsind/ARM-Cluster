@@ -41,6 +41,7 @@ type Config struct {
 	DB         string `json:"db"`
 	Web        string `json:"web"`
 	AdminHash  string `json:"admin_hash"`
+	AdminTOTP string `json:"admin_totp,omitempty"`
 	ViewerHash string `json:"viewer_hash"`
 	Nodes      []Node `json:"nodes"`
 }
@@ -62,6 +63,7 @@ type Hub struct {
 	active        chan struct{}
 	attempts      int
 	attemptWindow time.Time
+	dialSSH func(string,string,time.Duration)(net.Conn,error)
 }
 type NodeView struct {
 	ID       string           `json:"id"`
@@ -111,7 +113,8 @@ func newHub(c Config) (*Hub, error) {
 	if e!=nil||u.Scheme!="https"||u.Host==""||u.User!=nil||u.Path!=""||u.RawQuery!=""||u.Fragment!=""||!validHash(c.AdminHash)||(c.ViewerHash!=""&&(!validHash(c.ViewerHash)||c.ViewerHash==c.AdminHash))||len(c.Nodes)==0||len(c.Nodes)>64||c.DB=="" {
 		return nil, errors.New("invalid config")
 	}
-	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, active: make(chan struct{}, 4)}
+	h := &Hub{cfg: c, nodes: map[string]Node{}, sessions: map[string]Session{}, tickets: map[string]Ticket{}, active: make(chan struct{}, 4),dialSSH:net.DialTimeout}
+	if c.AdminTOTP!="" {if _,e:=totpSecret(c.AdminTOTP);e!=nil{return nil,errors.New("invalid admin TOTP configuration")}}
 	addresses,hashes:=map[string]bool{},map[string]bool{c.AdminHash:true,c.ViewerHash:true}
 	for _, n := range c.Nodes {
 		ip := net.ParseIP(n.Address)
@@ -137,6 +140,7 @@ func newHub(c Config) (*Hub, error) {
  CREATE TABLE IF NOT EXISTS samples(node TEXT NOT NULL,instance TEXT NOT NULL,seq INTEGER NOT NULL,at INTEGER NOT NULL,received INTEGER NOT NULL,body BLOB NOT NULL,PRIMARY KEY(node,instance,seq));
  CREATE INDEX IF NOT EXISTS sample_time ON samples(node,at DESC);
  CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,at INTEGER NOT NULL,actor TEXT NOT NULL,kind TEXT NOT NULL,node TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS mfa_steps(secret_id TEXT PRIMARY KEY,last_step INTEGER NOT NULL);
  `); e != nil {
 		db.Close()
 		return nil, e
@@ -183,6 +187,7 @@ func (h *Hub) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Token string `json:"token"`
+		OTP string `json:"otp,omitempty"`
 	}
 	if decode(w, r, &body) != nil {
 		fail(w, 400, "invalid request")
@@ -211,6 +216,7 @@ func (h *Hub) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "invalid credential")
 		return
 	}
+	if role=="admin" && h.cfg.AdminTOTP!="" {if !h.acceptOTP(body.OTP,now){fail(w,401,"invalid or reused authenticator code");return}}
 	id := random()
 	h.mu.Lock()
 	for k, s := range h.sessions {

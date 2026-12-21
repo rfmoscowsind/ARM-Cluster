@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"encoding/json"
 	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/ssh"
 	"io"
@@ -43,9 +44,23 @@ func (h *Hub) issueTicket(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "ticket limit")
 		return
 	}
+	if session,ok:=h.sessions[id];!ok||session.Role!="admin"||!now.Before(session.Expires){h.mu.Unlock();fail(w,401,"session expired");return}
 	h.tickets[t] = Ticket{id, n.ID, now.Add(30 * time.Second)}
 	h.mu.Unlock()
 	j(w, 200, map[string]string{"ticket": t})
+}
+func(h *Hub)consumeTicket(sid,code string)(Ticket,bool){
+ h.mu.Lock();defer h.mu.Unlock()
+ t,ok:=h.tickets[code];now:=time.Now()
+ if !ok||t.Session!=sid{return Ticket{},false}
+ delete(h.tickets,code)
+ s,ok:=h.sessions[sid]
+ return t,ok&&s.Role=="admin"&&now.Before(s.Expires)&&now.Before(t.Expires)
+}
+func pinnedHostKey(expected string) ssh.HostKeyCallback{
+ return func(_ string,_ net.Addr,k ssh.PublicKey)error{
+ if ssh.FingerprintSHA256(k)!=expected{return errors.New("host key mismatch")};return nil
+ }
 }
 func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	sid, s, _ := h.session(r)
@@ -74,15 +89,8 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	if ws.ReadJSON(&req) != nil {
 		return
 	}
-	h.mu.Lock()
-	t, ok := h.tickets[req.Ticket]
-	if ok && t.Session == sid {
-		delete(h.tickets, req.Ticket)
-	}
-	h.mu.Unlock()
-	if !ok || t.Session != sid || time.Now().After(t.Expires) {
-		return
-	}
+	t,ok:=h.consumeTicket(sid,req.Ticket)
+	if !ok{return}
 	n := h.nodes[t.Node]
 	key, e := os.ReadFile(n.SSHKey)
 	if e != nil {
@@ -92,14 +100,9 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		return
 	}
-	cfg := &ssh.ClientConfig{User: n.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: func(_ string, _ net.Addr, k ssh.PublicKey) error {
-		if ssh.FingerprintSHA256(k) != n.SSHFingerprint {
-			return errors.New("host key mismatch")
-		}
-		return nil
-	}, Timeout: 5 * time.Second}
+	cfg := &ssh.ClientConfig{User: n.SSHUser, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: pinnedHostKey(n.SSHFingerprint), Timeout: 5 * time.Second}
 	addr := net.JoinHostPort(n.Address, "22")
-	tcp, e := net.DialTimeout("tcp", addr, 5*time.Second)
+	tcp, e := h.dialSSH("tcp", addr, 5*time.Second)
 	if e != nil {
 		return
 	}
@@ -109,7 +112,6 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		return
 	}
-	tcp.SetDeadline(time.Time{})
 	client := ssh.NewClient(conn, ch, reqs)
 	defer client.Close()
 	sh, e := client.NewSession()
@@ -132,6 +134,7 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	if sh.RequestPty("xterm-256color", 24, 80, ssh.TerminalModes{ssh.ECHO: 1}) != nil || sh.Shell() != nil {
 		return
 	}
+	tcp.SetDeadline(time.Now().Add(time.Hour))
 	h.event("admin", "ssh opened", n.ID)
 	defer h.event("admin", "ssh closed", n.ID)
 	var mu sync.Mutex
@@ -144,7 +147,7 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
-		tick := time.NewTicker(5 * time.Second)
+		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		expiry := time.NewTimer(time.Hour)
 		defer expiry.Stop()
@@ -153,6 +156,7 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 			case <-done:
 				return
 			case <-expiry.C:
+				tcp.Close()
 				ws.Close()
 				return
 			case <-tick.C:
@@ -160,14 +164,16 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 				ss, ok := h.sessions[sid]
 				h.mu.Unlock()
 				if !ok || time.Now().After(ss.Expires) {
+					tcp.Close()
 					ws.Close()
 					return
 				}
 			}
 		}
 	}()
-	go func() { sh.Wait(); ws.Close() }()
+	var pumps sync.WaitGroup
 	pump := func(rd io.Reader) {
+		defer pumps.Done()
 		buf := make([]byte, 8192)
 		for {
 			n, e := rd.Read(buf)
@@ -180,19 +186,26 @@ func (h *Hub) console(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	pumps.Add(2)
 	go pump(out)
 	go pump(er)
+	go func(){_ = sh.Wait();pumps.Wait();ws.Close()}()
 	for {
 		ws.SetReadDeadline(time.Now().Add(10 * time.Minute))
 		typ, b, e := ws.ReadMessage()
 		if e != nil {
 			return
 		}
-		if typ != websocket.BinaryMessage {
-			return
+		if typ==websocket.TextMessage {
+			var resize struct{Type string `json:"type"`;Rows int `json:"rows"`;Cols int `json:"cols"`}
+			if json.Unmarshal(b,&resize)!=nil||resize.Type!="resize"||resize.Rows<8||resize.Rows>200||resize.Cols<20||resize.Cols>300{return}
+			if e=tcp.SetWriteDeadline(time.Now().Add(5*time.Second));e!=nil{return}
+			if e=sh.WindowChange(resize.Rows,resize.Cols);e!=nil{return}
+			tcp.SetWriteDeadline(time.Time{});continue
 		}
-		if _, e = in.Write(b); e != nil {
-			return
-		}
+		if typ!=websocket.BinaryMessage{return}
+		if e=tcp.SetWriteDeadline(time.Now().Add(5*time.Second));e!=nil{return}
+		if _,e=in.Write(b);e!=nil{return}
+		if e=tcp.SetWriteDeadline(time.Time{});e!=nil{return}
 	}
 }
