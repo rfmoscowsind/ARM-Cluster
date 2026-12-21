@@ -135,3 +135,42 @@ func TestRollupAtomicDuplicate(t *testing.T) {
 		t.Fatal("duplicate affected rollup", total, e)
 	}
 }
+
+func TestRollupSchemaV1MigrationAddsHardwareColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-v1.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil { t.Fatal(err) }
+	_, err = db.Exec(`
+		CREATE TABLE history_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
+		INSERT INTO history_meta(id,version) VALUES(1,1);
+		CREATE TABLE metric_rollups(
+			node TEXT NOT NULL,step INTEGER NOT NULL,bucket INTEGER NOT NULL,samples INTEGER NOT NULL,
+			cpu_sum REAL NOT NULL,cpu_n INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_n INTEGER NOT NULL,
+			rx_sum REAL NOT NULL,rx_n INTEGER NOT NULL,tx_sum REAL NOT NULL,tx_n INTEGER NOT NULL,
+			PRIMARY KEY(node,step,bucket)) WITHOUT ROWID;`)
+	if err != nil { t.Fatal(err) }
+	db.Close()
+	cfg := Config{Origin:"https://lab.example",AdminHash:digest("synthetic-admin"),DB:path,
+		Nodes:[]Node{{ID:"node1",Name:"Node 1",Address:"192.168.0.2",TokenHash:digest("synthetic-agent")}}}
+	h, err := newHub(cfg)
+	if err != nil { t.Fatal(err) }
+	defer h.db.Close()
+	var version int
+	if err = h.db.QueryRow("SELECT version FROM history_meta WHERE id=1").Scan(&version); err != nil || version != 2 {
+		t.Fatalf("history schema version=%d err=%v",version,err)
+	}
+	columns := map[string]bool{}
+	rows, err := h.db.Query("PRAGMA table_info(metric_rollups)")
+	if err != nil { t.Fatal(err) }
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var defaultValue any
+		if err=rows.Scan(&cid,&name,&typ,&notnull,&defaultValue,&pk); err != nil { t.Fatal(err) }
+		columns[name]=true
+	}
+	for _, name := range []string{"temp_sum","temp_n","freq_sum","freq_n","read_sum","read_n","write_sum","write_n"} {
+		if !columns[name] { t.Fatalf("missing migrated column %s",name) }
+	}
+}
