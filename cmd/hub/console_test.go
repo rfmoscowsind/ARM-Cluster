@@ -153,7 +153,16 @@ func TestConsoleMockRoundTripAndResume(t *testing.T) {
 	readConsoleContains(t,ws2,"after-resume\n")
 	if w:=request(h,"POST","/api/v1/console/"+first.SessionID+"/end",map[string]any{},"",cookie,h.cfg.Origin);w.Code!=200{t.Fatal("end",w.Code,w.Body.String())}
 	if _,ok:=h.getConsole(first.SessionID);ok{t.Fatal("explicit end did not close SSH session")}
+	// A fresh session is also revoked immediately when the browser logs out.
+	logoutTicket:=request(h,"POST","/api/v1/nodes/node1/console",map[string]string{"token":"synthetic-admin"},"",cookie,h.cfg.Origin)
+	var logoutSession struct{Ticket string `json:"ticket"`;SessionID string `json:"session_id"`}
+	if logoutTicket.Code!=200||json.Unmarshal(logoutTicket.Body.Bytes(),&logoutSession)!=nil{t.Fatal("logout session create",logoutTicket.Code,logoutTicket.Body.String())}
+	ws3:=consoleWS(t,server,cookie,logoutSession.Ticket)
+	readConsoleContains(t,ws3,"mock-ready")
 	if w:=request(h,"POST","/api/v1/logout",map[string]any{},"",cookie,h.cfg.Origin);w.Code!=200{t.Fatal(w.Code)}
+	_ = ws3.SetReadDeadline(time.Now().Add(3*time.Second))
+	if _,_,err:=ws3.ReadMessage();err==nil{t.Fatal("logout did not revoke detached SSH session")}
+	if _,ok:=h.getConsole(logoutSession.SessionID);ok{t.Fatal("logout left server-side SSH session alive")}
 	_,other:=keyPair(t)
 	if pinnedHostKey(n.SSHFingerprint)("",nil,other.PublicKey())==nil{t.Fatal("wrong host key accepted")}
 	if pinnedHostKey(n.SSHFingerprint)("",nil,host.PublicKey())!=nil{t.Fatal("correct host key refused")}

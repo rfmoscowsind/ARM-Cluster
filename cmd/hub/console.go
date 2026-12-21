@@ -121,10 +121,15 @@ func (h *Hub) getConsole(id string) (*ConsoleSession,bool) {
 
 func (h *Hub) findConsole(owner,node string) *ConsoleSession {
 	h.consoleMu.Lock()
-	defer h.consoleMu.Unlock()
-	for _,cs:=range h.consoles {
+	list:=make([]*ConsoleSession,0,len(h.consoles))
+	for _,cs:=range h.consoles { list=append(list,cs) }
+	h.consoleMu.Unlock()
+	now:=time.Now()
+	for _,cs:=range list {
 		cs.mu.Lock()
-		ok:=!cs.closed && cs.owner==owner && cs.node==node && time.Since(cs.started)<consoleMaxLifetime
+		ok:=!cs.closed && cs.owner==owner && cs.node==node &&
+			now.Sub(cs.started)<consoleMaxLifetime &&
+			(cs.attached || cs.detachedAt.IsZero() || now.Sub(cs.detachedAt)<consoleDetachedTTL)
 		cs.mu.Unlock()
 		if ok { return cs }
 	}
@@ -352,7 +357,6 @@ func (h *Hub) console(w http.ResponseWriter,r *http.Request) {
 			}
 		}
 	}()
-	go func(){ select { case <-cancel: _=ws.Close(); case <-cs.done: _=ws.Close() } }()
 	for {
 		select { case <-cs.done: return; default: }
 		_=ws.SetReadDeadline(time.Now().Add(60*time.Minute))

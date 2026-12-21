@@ -13,8 +13,6 @@ const { join } = require('node:path')
     const errors=[], sizes=[]
     let echoed=''
     page.on('pageerror', e=>errors.push(e.message))
-    page.on('request',r=>{if(r.url().includes('/console/'))console.log('CONSOLE_REQUEST',r.method(),r.url())})
-    page.on('response',r=>{if(r.url().includes('/console/'))console.log('CONSOLE_RESPONSE',r.status(),r.url())})
     page.on('websocket', socket=>{
       socket.on('framesent',({payload})=>{if(typeof payload==='string'){try{const d=JSON.parse(payload);if(d.type==='resize')sizes.push([d.rows,d.cols])}catch{}}})
       socket.on('framereceived',({payload})=>{if(Buffer.isBuffer(payload))echoed+=payload.toString()})
