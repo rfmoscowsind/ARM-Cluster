@@ -129,6 +129,10 @@ func (h *Hub) fleetKey(w http.ResponseWriter,r *http.Request){
  if !h.fleetAuthorize(w,r,b.fleetAuthRequest,b.ID){return}
  n,ok:=h.registeredNode(b.ID);if !ok{fail(w,404,"registered node required");return}
  h.fleetMu.Lock();defer h.fleetMu.Unlock()
+ if b.Add{
+  var running int
+  if e:=h.db.QueryRow("SELECT COUNT(*) FROM fleet_tasks WHERE status='running'").Scan(&running);e!=nil||running!=0{fail(w,409,"another fleet task is running");return}
+ }
  k,e:=h.prepareFleetKey(n,b.HostPin)
  if e!=nil{fail(w,409,e.Error());return}
  if !b.Add{j(w,200,k);return}
