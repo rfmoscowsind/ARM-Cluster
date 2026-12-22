@@ -292,3 +292,11 @@ dt:last-of-type,dd:last-child{border-bottom:0}
 @media(max-width:1200px){.overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.overview-metric:nth-child(2){border-right:0}.overview-metric:nth-child(-n+2){border-bottom:1px solid var(--line-soft)}}
 @media(max-width:980px){.fleet-middle-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){.overview-metrics{grid-template-columns:minmax(0,1fr)}.overview-metric{border-right:0;border-bottom:1px solid var(--line-soft)}.overview-metric:last-child{border-bottom:0}.monitoring-grid,.workflow-grid{grid-template-columns:minmax(0,1fr)}.workflow-card{border-right:0;border-bottom:1px solid var(--line-soft)}.workflow-card:last-child{border-bottom:0}.monitor-chart .chart{height:185px}.workflow-foot{align-items:flex-start;flex-direction:column}}
+
+:root{--chart-cpu:#6eb7ed;--chart-ram:#5ac9a3}
+:root[data-theme="light"]{--chart-cpu:#2169a7;--chart-ram:#20775c}
+.fleet-dashboard .panel{margin-bottom:0}
+.hardware-strip .overview-value{font-size:16px}
+.monitor-chart .chart-unit{display:inline-flex;margin-left:auto}
+.network-meter{height:16px;background:transparent}
+@media(max-width:1100px){.monitoring-grid{grid-template-columns:minmax(0,1fr)}}

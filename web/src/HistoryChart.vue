@@ -103,7 +103,7 @@ const scale = computed(() => {
   const rightValues = props.points.flatMap(point => series.value.filter(item => item.axis === 'right').map(item => converted(point, item))).filter((v): v is number => v !== null)
   if (mode.value === 'resource') return { leftMin: 0, leftMax: 100, rightMin: 0, rightMax: 1 }
   if (mode.value === 'temperature') {
-    const min = leftValues.length ? Math.max(0, Math.floor(Math.min(...leftValues) / 10) * 10 - 10) : 30
+    const min = leftValues.length ? Math.floor(Math.min(...leftValues) / 10) * 10 - 10 : 30
     const max = leftValues.length ? Math.max(min + 20, Math.ceil(Math.max(...leftValues) / 10) * 10 + 10) : 70
     return { leftMin: min, leftMax: max, rightMin: 0, rightMax: 1 }
   }
@@ -153,8 +153,8 @@ function format(point: Point, item: Series) {
   return value === null ? '—' : value.toFixed(item.key === 'cpu_freq_hz' ? 2 : 1) + unit(item)
 }
 const chartLabel = computed(() => ({
-  resource: 'CPU and memory utilization history',
-  network: 'Network throughput history',
+  resource: 'CPU and memory usage over selected time range',
+  network: 'Network traffic history',
   temperature: 'Temperature by node history',
   hardware: 'CPU frequency and disk I/O history'
 }[mode.value]))
@@ -223,6 +223,6 @@ function axisLabel(value: number, axis: 'left' | 'right') {
   </div>
   <p v-if="points.length<2" class="chart-status">Only one bucket is available. Trend lines will build as additional samples arrive.</p>
  </template>
- <p class="chart-caption">Missing measurements remain as gaps; no synthetic values or interpolation. {{step>=60000?'Bucket averages':'5-second buckets'}}</p>
+ <p class="chart-caption">Missing measurements remain as gaps; no synthetic values or interpolation. {{step>=60000?'Bucket averages':(step/1000)+'-second buckets'}}</p>
 </div>
 </template>

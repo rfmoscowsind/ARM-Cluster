@@ -41,13 +41,17 @@ const wear = (sample:any) => {
   return {text:'Unavailable',tone:'muted'}
 }
 const fleetCores = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.cores||0),0))
-const fleetCpu = computed(()=>fleetCores.value?fresh.value.reduce((sum,node)=>sum+(node.sample?.cpu||0)*(node.sample?.cores||0),0)/fleetCores.value:null)
+const fleetCpu = computed(()=>fleetCores.value&&fresh.value.every(n=>typeof n.sample?.cpu==='number')?fresh.value.reduce((sum,node)=>sum+(node.sample?.cpu||0)*(node.sample?.cores||0),0)/fleetCores.value:null)
 const fleetRam = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.ram_total||0),0))
 const fleetRamUsed = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.ram_used||0),0))
 const fleetDisk = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.disk_total||0),0))
 const fleetDiskUsed = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.disk_used||0),0))
 const fleetRx = computed(()=>fresh.value.length&&fresh.value.every(node=>typeof node.sample?.rx==='number')?fresh.value.reduce((sum,node)=>sum+node.sample.rx,0):null)
 const fleetTx = computed(()=>fresh.value.length&&fresh.value.every(node=>typeof node.sample?.tx==='number')?fresh.value.reduce((sum,node)=>sum+node.sample.tx,0):null)
+const aggregate=(key:string)=>fresh.value.length&&fresh.value.every(n=>typeof n.sample?.[key]==='number')?fresh.value.reduce((v,n)=>v+n.sample[key],0):null
+const fleetFreq=computed(()=>{const v=aggregate('cpu_freq_hz');return v===null?null:v/fresh.value.length})
+const fleetTemp=computed(()=>{const v=aggregate('temp');return v===null?null:v/fresh.value.length})
+const cooling=computed(()=>fresh.value.reduce((v,n)=>{for(const c of n.sample?.cooling||[]){v.total++;if(c.current>0)v.active++}return v},{active:0,total:0}))
 const fleetHealth = computed(()=>{
   const counts={good:0,warn:0,bad:0,muted:0}
   for(const node of props.nodes){const tone=wear(node.sample).tone as keyof typeof counts;counts[tone]++}
@@ -74,20 +78,27 @@ const pendingUpdateLabel = computed(()=> 'Not managed by this UI yet')
   </div>
  </section>
 
+ <section class="panel"><div class="panel-head"><h2>Live hardware telemetry</h2><span class="quiet">Fresh nodes only</span></div>
+ <div class="overview-metrics hardware-strip">
+ <div class="overview-metric"><small>Average CPU frequency</small><div class="overview-value">{{freq(fleetFreq)}}</div><small>Mean reported policy frequency</small></div>
+ <div class="overview-metric"><small>Disk read / write</small><div class="overview-value">{{ioRate(aggregate('disk_read_bps'))}} read</div><small>{{ioRate(aggregate('disk_write_bps'))}} write</small></div>
+ <div class="overview-metric"><small>Mean temperature</small><div class="overview-value">{{num(fleetTemp,' °C')}}</div><small>Cooling {{cooling.active}} / {{cooling.total}} active</small></div>
+ <div class="overview-metric"><small>Load · 1 / 5 / 15 min</small><div class="overview-value">{{num(aggregate('load'))}} / {{num(aggregate('load5'))}} / {{num(aggregate('load15'))}}</div><small>{{aggregate('processes_running')??'—'}} runnable / {{aggregate('processes_total')??'—'}} processes; swap {{bytes(aggregate('swap_used'))}} / {{bytes(aggregate('swap_total'))}}</small></div>
+ </div></section>
  <div class="fleet-middle-grid">
   <section class="panel inventory-panel">
    <div class="panel-head"><div><h2>Node inventory</h2><small>Physical STB fleet · select a node to inspect</small></div><span class="quiet">{{nodes.length}} registered</span></div>
-   <div class="tablewrap"><table class="fleet-table"><thead><tr><th>Node</th><th>Status</th><th>CPU</th><th>RAM</th><th>Temperature</th><th>Frequency</th><th>eMMC wear</th><th>Agent</th></tr></thead>
+   <div class="tablewrap"><table class="fleet-table"><thead><tr><th>Node</th><th>Status</th><th>CPU</th><th>RAM</th><th>Storage</th><th>Temperature</th><th>Frequency</th><th>eMMC wear</th><th>Agent</th></tr></thead>
     <tbody><tr v-for="node in nodes" :key="node.id">
      <td><button class="link node-link" @click="emit('select',node.id)"><Icon name="node"/>{{node.name}}</button><small class="node-address">{{node.address}}</small></td>
      <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':node.state==='stale'?'warn':node.state==='offline telemetry'?'bad':'muted'"></span>{{node.state==='fresh'?'Online':node.state==='stale'?'Stale':node.state==='never seen'?'Never seen':'Offline'}}</span></td>
      <td>{{num(node.sample?.cpu,'%')}}</td>
-     <td>{{pct(node.sample?.ram_used,node.sample?.ram_total)}}</td>
+     <td>{{pct(node.sample?.ram_used,node.sample?.ram_total)}}</td><td>{{pct(node.sample?.disk_used,node.sample?.disk_total)}}</td>
      <td>{{num(node.sample?.temp,' °C')}}</td>
      <td>{{freq(node.sample?.cpu_freq_hz)}}</td>
      <td><span class="state" :class="'text-'+wear(node.sample).tone"><span class="dot" :class="wear(node.sample).tone"></span>{{wear(node.sample).text}}</span></td>
      <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':'warn'"></span>{{agentState(node)}}</span><small>{{node.sample?.agent_version||'Version not reported'}}</small></td>
-    </tr><tr v-if="!nodes.length"><td colspan="8" class="empty-cell">No registered nodes</td></tr></tbody>
+    </tr><tr v-if="!nodes.length"><td colspan="9" class="empty-cell">No registered nodes</td></tr></tbody>
    </table></div>
   </section>
 
@@ -109,7 +120,7 @@ const pendingUpdateLabel = computed(()=> 'Not managed by this UI yet')
    <div class="ranges" aria-label="History range"><button v-for="item in ranges" :key="item" :aria-pressed="range===item" @click="emit('range',item)">{{item}}</button></div>
   </div>
   <div class="monitoring-grid">
-   <section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU &amp; memory utilization</strong><small>Capacity-weighted cluster averages</small></div><HistoryChart mode="resource" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
+   <section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU &amp; memory utilization</strong><small>Current fresh-node cohort · capacity weighted</small></div><HistoryChart mode="resource" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
    <section class="monitor-chart"><div class="monitor-chart-head"><strong>Temperature by node</strong><small>Separate series for each reporting STB</small></div><HistoryChart mode="temperature" :nodes="fresh" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
    <section class="monitor-chart"><div class="monitor-chart-head"><strong>Network throughput · aggregate</strong><small>RX download / TX upload</small></div><HistoryChart mode="network" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
    <section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU frequency &amp; disk I/O · aggregate</strong><small>Average frequency / summed read-write rates</small></div><HistoryChart mode="hardware" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>

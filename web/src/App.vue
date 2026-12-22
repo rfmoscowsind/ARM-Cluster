@@ -90,31 +90,42 @@ async function loadClusterHistory(e:number,source:any[]){
  if(!targets.length){clusterHistory.value=[];clusterHistoryAt=Date.now();historyLoading.value=false;return}
  const result=await Promise.all(targets.map(async target=>({target,data:await api('nodes/'+target.id+'/history?range='+range.value)})))
  if(e!==epoch)return
- const maps=result.map(row=>new Map(row.data.points.map((p:any)=>[p.at,p])))
- const times=[...new Set(result.flatMap(row=>row.data.points.map((p:any)=>p.at)))].sort((a,b)=>a-b)
+ const step=Math.max(15000,result[0].data.step)
+ const keys=['cpu','ram','rx','tx','temp','cpu_freq_hz','disk_read_bps','disk_write_bps']
+ const maps=result.map(row=>{
+  const grouped=new Map<number,any[]>()
+  for(const p of row.data.points){
+   const at=Math.floor(p.at/step)*step
+   if(!grouped.has(at))grouped.set(at,[])
+   grouped.get(at)!.push(p)
+  }
+  return new Map([...grouped].map(([at,points])=>{
+   const bucket:any={at,count:points.reduce((sum,p)=>sum+(p.count||0),0)}
+   for(const key of keys){
+    const values=points.filter(p=>typeof p[key]==='number'&&Number.isFinite(p[key]))
+    bucket[key]=values.length?values.reduce((sum,p)=>sum+p[key],0)/values.length:null
+   }
+   return [at,bucket]
+  }))
+ })
+ const times=[...new Set(maps.flatMap(m=>[...m.keys()]))].sort((a,b)=>a-b)
  const cores=result.reduce((v,row)=>v+(row.target.sample?.cores||0),0)
  const memory=result.reduce((v,row)=>v+(row.target.sample?.ram_total||0),0)
  clusterHistory.value=times.map(at=>{
-  const points=maps.map(m=>m.get(at) as any)
-  const cpuReady=points.every(p=>p&&p.cpu!==null&&p.cpu!==undefined)
-  const ramReady=points.every(p=>p&&p.ram!==null&&p.ram!==undefined)
+  const points=maps.map(m=>m.get(at))
+  const ready=(k:string)=>points.every(p=>typeof p?.[k]==='number')
+  const sum=(k:string)=>ready(k)?points.reduce((v,p)=>v+p[k],0):null
   const tempByNode:Record<string,number|null>={}
   result.forEach((row,i)=>{tempByNode[row.target.id]=points[i]?.temp??null})
-  const freqValues=points.map(p=>p?.cpu_freq_hz).filter((v:any)=>typeof v==='number')
-  const readValues=points.map(p=>p?.disk_read_bps).filter((v:any)=>typeof v==='number')
-  const writeValues=points.map(p=>p?.disk_write_bps).filter((v:any)=>typeof v==='number')
-  const rxReady=points.every(p=>p&&p.rx!==null&&p.rx!==undefined)
-  const txReady=points.every(p=>p&&p.tx!==null&&p.tx!==undefined)
   return {at,count:points.reduce((v,p)=>v+(p?.count||0),0),
-   cpu:cpuReady&&cores?result.reduce((v,row,i)=>v+(points[i].cpu*(row.target.sample?.cores||0)),0)/cores:null,
-   ram:ramReady&&memory?result.reduce((v,row,i)=>v+(points[i].ram*(row.target.sample?.ram_total||0)),0)/memory:null,
-   rx:rxReady?points.reduce((v,p)=>v+p.rx,0):null,tx:txReady?points.reduce((v,p)=>v+p.tx,0):null,
-   tempByNode,
-   cpu_freq_hz:freqValues.length?freqValues.reduce((a:number,b:number)=>a+b,0)/freqValues.length:null,
-   disk_read_bps:readValues.length?readValues.reduce((a:number,b:number)=>a+b,0):null,
-   disk_write_bps:writeValues.length?writeValues.reduce((a:number,b:number)=>a+b,0):null}
+   cpu:ready('cpu')&&cores?result.reduce((v,row,i)=>v+points[i].cpu*row.target.sample.cores,0)/cores:null,
+   ram:ready('ram')&&memory?result.reduce((v,row,i)=>v+points[i].ram*row.target.sample.ram_total,0)/memory:null,
+   rx:sum('rx'),tx:sum('tx'),tempByNode,
+   cpu_freq_hz:ready('cpu_freq_hz')?sum('cpu_freq_hz')!/result.length:null,
+   disk_read_bps:sum('disk_read_bps'),disk_write_bps:sum('disk_write_bps')}
  })
- if(result[0]?.data){windowStart.value=result[0].data.start;windowEnd.value=result[0].data.end;bucketStep.value=result[0].data.step}
+ windowStart.value=Math.floor(Math.min(...result.map(r=>r.data.start))/step)*step
+ windowEnd.value=Math.max(...result.map(r=>r.data.end));bucketStep.value=step
  clusterHistoryAt=Date.now();historyLoading.value=false
 }
 async function refresh(){
@@ -310,7 +321,12 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
       </div></section>
      </div>
      <section class="panel hardware-panel"><div class="panel-head"><div><h2>Hardware telemetry</h2><small>Current kernel-reported hardware state</small></div></div><div class="resource-grid"><div class="resource-item"><div class="resource-head"><Icon name="system"/><div><small>CPU frequency</small><strong>{{freq(sample?.cpu_freq_hz)}} / {{freq(sample?.cpu_max_freq_hz)}}</strong></div></div><div class="resource-sub">Current / reported maximum</div></div><div class="resource-item"><div class="resource-head"><Icon name="agent"/><div><small>CPU governor</small><strong>{{sample?.cpu_governor||'Unavailable'}}</strong></div></div><div class="resource-sub">Kernel cpufreq policy</div></div><div class="resource-item"><div class="resource-head"><Icon name="system"/><div><small>Load average</small><strong>{{num(sample?.load)}} / {{num(sample?.load5)}} / {{num(sample?.load15)}}</strong></div></div><div class="resource-sub">1 / 5 / 15 minutes</div></div><div class="resource-item"><div class="resource-head"><Icon name="agent"/><div><small>Processes</small><strong>{{sample?.processes_running??'—'}} / {{sample?.processes_total??'—'}}</strong></div></div><div class="resource-sub">Runnable / total processes</div></div><div class="resource-item"><div class="resource-head"><Icon name="disk"/><div><small>Disk I/O</small><strong>{{ioRate(sample?.disk_read_bps)}} read</strong></div></div><div class="resource-sub">{{ioRate(sample?.disk_write_bps)}} write</div></div><div class="resource-item"><div class="resource-head"><Icon name="temperature"/><div><small>Cooling devices</small><strong>{{coolingLabel(sample)}}</strong></div></div><div class="resource-sub">{{coolingDetails(sample)}}</div></div></div></section>
-     <section class="panel history-panel"><div class="panel-head"><div><h2>Resource history</h2><small>CPU and memory</small></div><div class="ranges" aria-label="History range"><button v-for="r in ranges" :key="r" @click="setRange(r)" :aria-pressed="range===r">{{r}}</button></div></div><HistoryChart :key="selected+'-'+range" :points="history" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading"/></section>
+     <section class="panel history-panel"><div class="panel-head"><div><h2>Resource history</h2><small>Persisted measurements · shared time range</small></div><div class="ranges" aria-label="History range"><button v-for="r in ranges" :key="r" @click="setRange(r)" :aria-pressed="range===r">{{r}}</button></div></div><div class="monitoring-grid">
+<section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU &amp; memory</strong></div><HistoryChart :key="selected+'-resource-'+range" mode="resource" :points="history" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading"/></section>
+<section class="monitor-chart"><div class="monitor-chart-head"><strong>Network RX / TX</strong></div><HistoryChart :key="selected+'-network-'+range" mode="network" :points="history" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading"/></section>
+<section class="monitor-chart"><div class="monitor-chart-head"><strong>Temperature</strong></div><HistoryChart :key="selected+'-temperature-'+range" mode="temperature" :points="history" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading"/></section>
+<section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU frequency &amp; disk I/O</strong></div><HistoryChart :key="selected+'-hardware-'+range" mode="hardware" :points="history" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading"/></section>
+</div></section>
      <div class="bottom-grid">
       <section class="panel"><div class="panel-head"><h2>Node health</h2><button class="text-button" @click="choose(selected,'Alerts')">Alerts <Icon name="right"/></button></div><div v-if="!node.alerts?.length" class="empty-cell">No current conditions reported</div><div v-for="(condition,i) in node.alerts" :key="i" class="condition"><Icon :name="condition.severity==='info'?'agent':'alerts'"/><div><strong>{{condition.message}}</strong><small>{{condition.severity}}</small></div></div></section>
       <section class="panel"><div class="panel-head"><h2>Storage health</h2><button class="text-button" @click="choose(selected,'Storage')">Details <Icon name="right"/></button></div><div class="wear-summary"><span class="state" :class="'text-'+wear(sample).tone"><span class="dot" :class="wear(sample).tone"></span>{{wear(sample).text}}</span><small>Lifetime A / B</small><code>{{sample?.lifetime||'Unavailable'}}</code><small>Pre-EOL {{sample?.pre_eol||'Unavailable'}}</small></div></section>
@@ -323,7 +339,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
     </template>
     <section v-else-if="view==='Storage'" class="panel"><div class="panel-head"><h2>Root filesystem &amp; eMMC</h2><span class="state" :class="'text-'+wear(sample).tone"><span class="dot" :class="wear(sample).tone"></span>{{wear(sample).text}}</span></div><div class="storage-usage"><div><strong>{{pct(sample?.disk_used,sample?.disk_total)}}</strong><span>{{bytes(sample?.disk_used)}} / {{bytes(sample?.disk_total)}}</span></div><div class="meter large" v-if="ratio(sample?.disk_used,sample?.disk_total)!=null"><i :class="{hot:(ratio(sample?.disk_used,sample?.disk_total)??0)>=95,warning:(ratio(sample?.disk_used,sample?.disk_total)??0)>=85}" :style="{width:pct(sample?.disk_used,sample?.disk_total)}"></i></div></div><dl class="detail-list"><dt>eMMC model</dt><dd>{{sample?.emmc||'Unavailable'}}</dd><dt>Lifetime A / B</dt><dd><code>{{sample?.lifetime||'Unavailable'}}</code></dd><dt>Pre-EOL</dt><dd><code>{{sample?.pre_eol||'Unavailable'}}</code></dd></dl><p class="note">Endurance estimates are device-reported ranges, not precise remaining life. Back up data on high-wear devices.</p></section>
     <section v-else-if="view==='Services'" class="panel"><div class="panel-head"><div><h2>Reported service state</h2><small>Read-only systemd snapshot · {{stamp(sample?.services_at)}}</small></div></div><p v-if="!sample?.services||!Object.keys(sample.services).length" class="empty-cell">Service data unavailable</p><div v-else class="tablewrap" tabindex="0" aria-label="Services table"><table><thead><tr><th>Unit</th><th>Last reported state</th></tr></thead><tbody><tr v-for="(status,name) in sample.services" :key="name"><td>{{name}}</td><td><span class="state"><span class="dot" :class="status==='active'?'good':status==='failed'?'bad':'muted'"></span>{{status}}</span></td></tr></tbody></table></div></section>
-    <section v-else-if="view==='Agent'" class="panel"><div class="panel-head"><h2>Telemetry agent</h2><span class="state"><span class="dot" :class="stateClass(node.state)"></span>{{prettyState(node.state)}}</span></div><dl class="detail-list"><dt>Latest sample</dt><dd>{{stamp(sample?.at)}}</dd><dt>Sequence</dt><dd>{{sample?.seq||'—'}}</dd><dt>Transport</dt><dd>HTTPS push</dd><dt>Remote execution</dt><dd>Disabled</dd></dl></section>
+    <section v-else-if="view==='Agent'" class="panel"><div class="panel-head"><h2>Telemetry agent</h2><span class="state"><span class="dot" :class="stateClass(node.state)"></span>{{prettyState(node.state)}}</span></div><dl class="detail-list"><dt>Latest sample</dt><dd>{{stamp(sample?.at)}}</dd><dt>Sequence</dt><dd>{{sample?.seq||'—'}}</dd><dt>Agent version</dt><dd>{{sample?.agent_version||'Not reported by installed agent'}}</dd><dt>Transport</dt><dd>HTTPS push</dd><dt>Remote execution</dt><dd>Disabled</dd></dl></section>
     <section v-else-if="view==='Alerts'" class="panel"><div class="panel-head"><div><h2>Alert history</h2><small>Acknowledgment does not resolve a condition</small></div><span class="quiet">{{nodeAlerts.filter(a=>!a.resolved).length}} active</span></div><p v-if="!nodeAlerts.length" class="empty-cell">No recorded alerts</p><div v-else class="tablewrap" tabindex="0" aria-label="Alerts table"><table class="alert-table"><thead><tr><th>Severity</th><th>Condition</th><th>State</th><th>Opened</th><th>Action</th></tr></thead><tbody><tr v-for="a in nodeAlerts" :key="a.id"><td><span class="state" :class="'text-'+(a.severity==='critical'?'bad':'warn')"><span class="dot" :class="a.severity==='critical'?'bad':'warn'"></span>{{a.severity}}</span></td><td>{{a.message}}</td><td>{{a.resolved?'Resolved':a.ack_at?'Acknowledged':'Active'}}</td><td>{{stamp(a.opened)}}</td><td><button v-if="role==='admin'&&!a.resolved&&!a.ack_at" @click="ackAlert(a.id)">Acknowledge</button><span v-else>—</span></td></tr></tbody></table></div></section>
     <section v-else-if="view==='Console'" class="panel console-panel"><div class="panel-head"><h2>Shell</h2><span class="state"><span class="dot" :class="consoleState==='Connected'?'good':consoleState==='Connection error'?'bad':'muted'"></span>{{consoleState}}</span></div>
      <p v-if="!node.console||role!=='admin'" class="empty-cell">Console unavailable for this node or role</p>

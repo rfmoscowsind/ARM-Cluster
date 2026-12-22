@@ -61,23 +61,38 @@ func (h *Hub) initHistory() error {
 	e = tx.QueryRow("SELECT version FROM history_meta WHERE id=1").Scan(&version)
 	if e == nil {
 		if version == 1 {
-            for _, statement := range []string{
-                `ALTER TABLE metric_rollups ADD COLUMN temp_sum REAL NOT NULL DEFAULT 0`,
-                `ALTER TABLE metric_rollups ADD COLUMN temp_n INTEGER NOT NULL DEFAULT 0`,
-                `ALTER TABLE metric_rollups ADD COLUMN freq_sum REAL NOT NULL DEFAULT 0`,
-                `ALTER TABLE metric_rollups ADD COLUMN freq_n INTEGER NOT NULL DEFAULT 0`,
-                `ALTER TABLE metric_rollups ADD COLUMN read_sum REAL NOT NULL DEFAULT 0`,
-                `ALTER TABLE metric_rollups ADD COLUMN read_n INTEGER NOT NULL DEFAULT 0`,
-                `ALTER TABLE metric_rollups ADD COLUMN write_sum REAL NOT NULL DEFAULT 0`,
-                `ALTER TABLE metric_rollups ADD COLUMN write_n INTEGER NOT NULL DEFAULT 0`,
-            } { if _, e = tx.Exec(statement); e != nil { return e } }
-            if _, e = tx.Exec("UPDATE history_meta SET version=2 WHERE id=1"); e != nil { return e }
-            // New metric history begins with the first sample after migration.
-            // Older compacted periods stay unavailable; no synthetic backfill.
-            return tx.Commit()
-        }
-        if version != 2 { return errors.New("unsupported history schema") }
-        return tx.Commit()
+			for _, statement := range []string{
+				"ALTER TABLE metric_rollups ADD COLUMN temp_sum REAL NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN temp_n INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN freq_sum REAL NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN freq_n INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN read_sum REAL NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN read_n INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN write_sum REAL NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN write_n INTEGER NOT NULL DEFAULT 0",
+			} {
+				if _, e = tx.Exec(statement); e != nil {
+					return e
+				}
+			}
+			// Populate only new metrics from retained raw data, preserving existing rollup counts.
+			for _, step := range []int64{minuteMs, hourMs} {
+				if _, e = tx.Exec(rollupSelect+"1=1"+` GROUP BY node,bucket
+ ON CONFLICT(node,step,bucket) DO UPDATE SET
+ temp_sum=excluded.temp_sum,temp_n=excluded.temp_n,
+ freq_sum=excluded.freq_sum,freq_n=excluded.freq_n,
+ read_sum=excluded.read_sum,read_n=excluded.read_n,
+ write_sum=excluded.write_sum,write_n=excluded.write_n`, step, step, step); e != nil {
+					return e
+				}
+			}
+			if _, e = tx.Exec("UPDATE history_meta SET version=2 WHERE id=1"); e != nil {
+				return e
+			}
+		} else if version != 2 {
+			return errors.New("unsupported history schema")
+		}
+		return tx.Commit()
 	}
 	if e != sql.ErrNoRows {
 		return e

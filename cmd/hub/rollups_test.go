@@ -174,3 +174,20 @@ func TestRollupSchemaV1MigrationAddsHardwareColumns(t *testing.T) {
 		if !columns[name] { t.Fatalf("missing migrated column %s",name) }
 	}
 }
+
+func TestHardwareHistoryPreservesZeroAndNull(t *testing.T) {
+	h := testHub(t)
+	now := time.Now().UnixMilli() / 60000 * 60000 - 60000
+	temp, read, zero := 48.0, 2048.0, 0.0
+	freq := uint64(1512000000)
+	s := protocol.Sample{Node: "node1", Instance: "00112233445566778899aabbccddeeff", Seq: 1, At: now, Cores: 4, RAMTotal: 1024, Temp: &temp, CPUFreqHz: &freq, DiskReadBps: &read, DiskWriteBps: &zero}
+	insertHistorical(t, h, s)
+	s.Seq, s.At = 2, now+5000
+	s.Temp, s.CPUFreqHz, s.DiskReadBps, s.DiskWriteBps = nil, nil, nil, nil
+	insertHistorical(t, h, s)
+	var n, tn, wn int
+	var ts, ws float64
+	if err := h.db.QueryRow("SELECT samples,temp_n,temp_sum,write_n,write_sum FROM metric_rollups WHERE node=? AND step=? AND bucket=?", s.Node, minuteMs, now).Scan(&n,&tn,&ts,&wn,&ws); err != nil || n != 2 || tn != 1 || ts != 48 || wn != 1 || ws != 0 {
+		t.Fatalf("hardware rollup: %d %d %f %d %f %v",n,tn,ts,wn,ws,err)
+	}
+}

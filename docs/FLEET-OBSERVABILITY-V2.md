@@ -11,7 +11,7 @@ This branch adds a richer Datacenter Summary to the existing Proxmox-inspired wo
 - Historical monitoring exposes CPU/memory, per-node temperature, aggregate network throughput, and CPU frequency/disk I/O.
 - Charts use persisted sample/rollup values only. Missing values remain gaps; no interpolation or mock values are inserted.
 - One-point history is shown as a point with an explanatory message, not as a fabricated trend.
-- Temperature, frequency and disk I/O historical rollups are introduced as schema version 2. Existing version-1 rollups are upgraded additively. Historical values for newly added metrics begin after the migration; compacted periods are not reconstructed from nonexistent data.
+- Temperature, frequency and disk I/O historical rollups are introduced as schema version 2. Existing version-1 rollups are upgraded additively. New metric rollups backfill retained raw samples only. Older compacted periods remain unavailable.
 - For long ranges, nullable counts preserve the distinction between an actual zero and a sensor that did not report.
 
 ## Agent update workflow
@@ -24,13 +24,13 @@ The dashboard describes the intended sequence but does not run updates yet:
 5. Restart the agent and verify service state, binary digest and fresh telemetry.
 6. Continue node-by-node only after acceptance; abort and restore the previous agent on failure.
 
-Do not roll out to every node simultaneously. The historical inventory shows STB25 eMMC lifetime A/B 0x0b/0x0b (endurance estimate exceeded) and STB28 0x04/0x0a (high wear indicator); verify current wear and backup before selecting a canary. Prefer a healthy, backed-up device and put the highest-wear devices last.
+Do not roll out to every node simultaneously. Verify current eMMC wear and backup before selecting a healthy canary; put highest-wear devices last.
 
 ## New-unit provisioning
 
 Provisioning remains a planned workflow, not an enabled button. The eventual flow must use one-time enrollment, a unique node identity and instance ID, pinned SSH host-key verification, hardware/eMMC preflight, per-node telemetry credential issuance, agent installation, first-sample validation, and automatic addition to the resource tree. Do not reuse a dashboard password, SSH private key or another node's token as an enrollment secret.
 
-Existing physical fleet reference: ZTE B860H / Amlogic S905X ARM64; current registered nodes are STB22 (192.168.16.22), STB24 (.24), STB25 (.25) and STB28 (.28). Verify live identity and address before any provisioning action. Do not infer USB3, PCIe, SATA or external-storage support from this inventory.
+Physical fleet identities, addresses and hardware inventories are maintained outside the public repository. Verify the device before provisioning.
 
 ## Explicitly out of scope
 
