@@ -52,3 +52,15 @@ Physical fleet identities, addresses and hardware inventories are maintained out
 ## Rollback
 
 The v1 binary refuses a v2 history metadata marker. With the hub stopped, verify a SQLite backup, set only `history_meta.version` back to 1, retain the additive metric columns and raw samples, and restore the previous binary and static assets. The v2 migration can re-run on already-present columns. Do not restore an older full database merely to undo frontend changes.
+
+
+## Storage health interpretation
+
+The node Storage view reads eMMC health from the device-reported EXT_CSD fields. It is separate from root-filesystem capacity.
+
+- **Lifetime A / B** are two device-reported endurance estimates for internal NAND categories, not partitions. Codes 0x01 through 0x0A represent 10% bands of estimated life used (0–10% through 90–100%); 0x0B means the estimate has been exceeded. These are estimates, not exact remaining lifespan.
+- **Pre-EOL** is an independent reserved-block indicator: 0x01 normal, 0x02 warning (about 80% consumed), 0x03 urgent (about 90% consumed).
+- A normal Pre-EOL value must not hide a Lifetime A/B value of 0x0B. The UI evaluates both signals and reports partial data when the complete set is unavailable.
+- eMMC EXT_CSD values are not SMART/NVMe attributes, free filesystem capacity, or a battery-style percentage remaining. Keep backups current and treat high-wear nodes conservatively.
+
+Hardware metric help is available from the compact labels/tooltips: CPU frequency is a cpufreq policy reading; load average is a task queue average rather than CPU%; disk I/O is a short-window rate (zero can mean idle); cooling state is a kernel cooling request rather than fan count or a direct throttle counter; temperature is a CPU/SoC sensor reading; network RX/TX is aggregated non-loopback interface throughput rather than a speed test.

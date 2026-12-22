@@ -2,6 +2,7 @@
 import {computed} from 'vue'
 import Icon from './Icon.vue'
 import HistoryChart from './HistoryChart.vue'
+import {storageHealth} from './telemetry'
 
 type NodeRow = {id:string;name:string;address:string;state:string;sample?:any;received?:number;alerts?:any[]}
 const props = defineProps<{
@@ -31,16 +32,7 @@ const freq = (v:any) => typeof v!=='number'||!Number.isFinite(v)||v<=0 ? '—' :
 const ioRate = (v:any) => typeof v!=='number'||!Number.isFinite(v) ? '—' : v>=1048576?(v/1048576).toFixed(2)+' MiB/s':v>=1024?(v/1024).toFixed(0)+' KiB/s':v.toFixed(0)+' B/s'
 const ratio = (a:any,b:any) => typeof a==='number'&&typeof b==='number'&&b>0 ? Math.max(0,Math.min(100,100*a/b)) : null
 const pct = (a:any,b:any) => ratio(a,b)===null?'—':num(ratio(a,b),'%')
-const wear = (sample:any) => {
-  const codes=String(sample?.lifetime||'').trim().split(/\s+/)
-  const values=codes.map((value:string)=>/^0x[0-9a-f]{1,2}$/i.test(value)?parseInt(value,16):NaN)
-  const pre=/^0x[0-9a-f]{1,2}$/i.test(sample?.pre_eol||'')?parseInt(sample.pre_eol,16):NaN
-  const max=Math.max(...values.filter((value:number)=>value>=1&&value<=11))
-  if(max===11||pre===3)return {text:max===11?'Endurance exceeded':'Pre-EOL urgent',tone:'bad'}
-  if(max===10||pre===2)return {text:max===10?'High wear':'Pre-EOL warning',tone:'warn'}
-  if(values.length===2&&values.every((value:number)=>value>=1&&value<=9)&&pre===1)return {text:'Normal',tone:'good'}
-  return {text:'Unavailable',tone:'muted'}
-}
+const wear = storageHealth
 const fleetCores = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.cores||0),0))
 const fleetCpu = computed(()=>fleetCores.value&&fresh.value.every(n=>typeof n.sample?.cpu==='number')?fresh.value.reduce((sum,node)=>sum+(node.sample?.cpu||0)*(node.sample?.cores||0),0)/fleetCores.value:null)
 const fleetRam = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.ram_total||0),0))
@@ -78,15 +70,15 @@ const pendingUpdateLabel = computed(()=> versions.value.length?'See agent manage
    <div class="overview-metric"><div class="overview-label"><Icon name="network"/>Network · aggregate</div><div class="overview-value"><span>{{fleetRx===null?'—':num(fleetRx/1e6,' Mb/s')}} ↓</span><b>{{fleetTx===null?'—':num(fleetTx/1e6,' Mb/s')}} ↑</b></div><small>RX / TX · non-loopback interfaces</small></div>
   </div>
   <div class="overview-metrics hardware-strip" aria-label="Live hardware telemetry">
- <div class="overview-metric"><div class="hardware-line"><small>Average CPU frequency</small><strong>{{freq(fleetFreq)}}</strong></div><small>Mean reported policy frequency</small></div>
- <div class="overview-metric"><div class="hardware-line"><small>Disk I/O</small><strong>{{ioRate(aggregate('disk_read_bps'))}} read</strong></div><small>{{ioRate(aggregate('disk_write_bps'))}} write</small></div>
- <div class="overview-metric"><div class="hardware-line"><small>Mean temperature</small><strong>{{num(fleetTemp,' °C')}}</strong></div><small>Cooling {{cooling.active}} / {{cooling.total}} active</small></div>
- <div class="overview-metric"><div class="hardware-line"><small>Load · 1 / 5 / 15 min</small><strong>{{num(aggregate('load'))}} / {{num(aggregate('load5'))}} / {{num(aggregate('load15'))}}</strong></div><small>{{aggregate('processes_running')??'—'}} / {{aggregate('processes_total')??'—'}} processes · swap {{bytes(aggregate('swap_used'))}} / {{bytes(aggregate('swap_total'))}}</small></div>
+ <div class="overview-metric" title="Average current CPU frequency reported by the fresh-node cohort; compare with each node's maximum."><div class="hardware-line"><small>Average CPU frequency</small><strong>{{freq(fleetFreq)}}</strong></div><small>Mean reported policy frequency</small></div>
+ <div class="overview-metric" title="Short-window block-device read/write throughput. Zero B/s can simply mean the storage is idle."><div class="hardware-line"><small>Disk I/O</small><strong>{{ioRate(aggregate('disk_read_bps'))}} read</strong></div><small>{{ioRate(aggregate('disk_write_bps'))}} write</small></div>
+ <div class="overview-metric" title="Mean CPU/SoC sensor temperature. Cooling state counts are kernel cooling requests, not fan count or a direct throttling counter."><div class="hardware-line"><small>Mean temperature</small><strong>{{num(fleetTemp,' °C')}}</strong></div><small>Cooling {{cooling.active}} / {{cooling.total}} active</small></div>
+ <div class="overview-metric" title="Combined 1/5/15-minute load averages across fresh nodes. Compare each node's load with its own core count."><div class="hardware-line"><small>Load · 1 / 5 / 15 min</small><strong>{{num(aggregate('load'))}} / {{num(aggregate('load5'))}} / {{num(aggregate('load15'))}}</strong></div><small>{{aggregate('processes_running')??'—'}} / {{aggregate('processes_total')??'—'}} processes · swap {{bytes(aggregate('swap_used'))}} / {{bytes(aggregate('swap_total'))}}</small></div>
  </div></section>
  <div class="fleet-middle-grid">
   <section class="panel inventory-panel">
    <div class="panel-head"><div><h2>Node inventory</h2></div><span class="quiet">{{nodes.length}} registered</span></div>
-   <div class="tablewrap"><table class="fleet-table"><thead><tr><th>Node</th><th>Status</th><th>CPU</th><th>RAM</th><th>Storage</th><th>Temperature</th><th>Frequency</th><th>eMMC wear</th><th>Agent</th></tr></thead>
+   <div class="tablewrap"><table class="fleet-table"><thead><tr><th>Node</th><th>Status</th><th>CPU</th><th>RAM</th><th title="Root filesystem capacity; separate from eMMC flash endurance.">Storage</th><th title="CPU/SoC thermal sensor, not ambient temperature.">Temperature</th><th title="Current CPU cpufreq policy frequency.">Frequency</th><th title="eMMC EXT_CSD endurance estimate and reserved-block status.">eMMC wear</th><th>Agent</th></tr></thead>
     <tbody><tr v-for="node in nodes" :key="node.id">
      <td><button class="link node-link" @click="emit('select',node.id)"><Icon name="node"/>{{node.name}}</button><small class="node-address">{{node.address}}</small></td>
      <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':node.state==='stale'?'warn':node.state==='offline telemetry'?'bad':'muted'"></span>{{node.state==='fresh'?'Online':node.state==='stale'?'Stale':node.state==='never seen'?'Never seen':'Offline'}}</span></td>
@@ -94,7 +86,7 @@ const pendingUpdateLabel = computed(()=> versions.value.length?'See agent manage
      <td>{{pct(node.sample?.ram_used,node.sample?.ram_total)}}</td><td>{{pct(node.sample?.disk_used,node.sample?.disk_total)}}</td>
      <td>{{num(node.sample?.temp,' °C')}}</td>
      <td>{{freq(node.sample?.cpu_freq_hz)}}</td>
-     <td><span class="state" :class="'text-'+wear(node.sample).tone"><span class="dot" :class="wear(node.sample).tone"></span>{{wear(node.sample).text}}</span></td>
+     <td :title="wear(node.sample).details"><span class="state" :class="'text-'+wear(node.sample).tone"><span class="dot" :class="wear(node.sample).tone"></span>{{wear(node.sample).text}}</span></td>
      <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':'warn'"></span>{{agentState(node)}}</span><small>{{node.sample?.agent_version||'Version not reported'}}</small></td>
     </tr><tr v-if="!nodes.length"><td colspan="9" class="empty-cell">No registered nodes</td></tr></tbody>
    </table></div>
@@ -106,9 +98,9 @@ const pendingUpdateLabel = computed(()=> versions.value.length?'See agent manage
     <div><span><Icon name="node"/>Nodes</span><strong>{{fresh.length}} / {{nodes.length}} online</strong></div>
     <div><span><Icon name="agent"/>Agent build</span><strong>{{versionLabel}}</strong></div>
     <div><span><Icon name="refresh"/>Pending updates</span><strong>{{pendingUpdateLabel}}</strong></div>
-    <div><span><Icon name="disk"/>eMMC wear health</span><strong><i class="text-good">{{fleetHealth.good}} normal</i> / <i class="text-warn">{{fleetHealth.warn}} warning</i> / <i class="text-bad">{{fleetHealth.bad}} critical</i></strong></div>
+    <div><span><Icon name="disk"/>eMMC wear health</span><strong><i class="text-good">{{fleetHealth.good}} normal</i> / <i class="text-warn">{{fleetHealth.warn}} warning</i> / <i class="text-bad">{{fleetHealth.bad}} critical</i> / <i class="text-muted">{{fleetHealth.muted}} unknown</i></strong></div>
    </div>
-   <div class="fleet-health-note">Heartbeat health ≠ service health</div>
+   <div class="fleet-health-note">Lifetime A/B are 10% wear bands; Pre-EOL tracks reserved blocks. Hover eMMC status for detail.</div>
    <button class="text-button" @click="emit('openAlerts')">Review {{activeAlertCount}} active alerts <Icon name="right"/></button>
   </section>
  </div>
