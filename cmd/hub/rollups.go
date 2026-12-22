@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -61,6 +62,8 @@ func (h *Hub) initHistory() error {
 	e = tx.QueryRow("SELECT version FROM history_meta WHERE id=1").Scan(&version)
 	if e == nil {
 		if version == 1 {
+			// A rollback to a v1 binary can retain the additive columns.
+			// Probe their presence before altering the table again.
 			for _, statement := range []string{
 				"ALTER TABLE metric_rollups ADD COLUMN temp_sum REAL NOT NULL DEFAULT 0",
 				"ALTER TABLE metric_rollups ADD COLUMN temp_n INTEGER NOT NULL DEFAULT 0",
@@ -71,8 +74,15 @@ func (h *Hub) initHistory() error {
 				"ALTER TABLE metric_rollups ADD COLUMN write_sum REAL NOT NULL DEFAULT 0",
 				"ALTER TABLE metric_rollups ADD COLUMN write_n INTEGER NOT NULL DEFAULT 0",
 			} {
-				if _, e = tx.Exec(statement); e != nil {
+				column := strings.Fields(statement)[5]
+				var present int
+				if e = tx.QueryRow("SELECT COUNT(*) FROM pragma_table_info('metric_rollups') WHERE name=?", column).Scan(&present); e != nil {
 					return e
+				}
+				if present == 0 {
+					if _, e = tx.Exec(statement); e != nil {
+						return e
+					}
 				}
 			}
 			// Populate only new metrics from retained raw data, preserving existing rollup counts.
@@ -155,15 +165,15 @@ func (h *Hub) pruneHistory(now time.Time) error {
 }
 
 type HistoryPoint struct {
-	At    int64    `json:"at"`
-	CPU   *float64 `json:"cpu"`
-	RAM   *float64 `json:"ram"`
-	RX    *float64 `json:"rx"`
-	TX    *float64 `json:"tx"`
-	Count int      `json:"count"`
-	Temp *float64 `json:"temp"`
-	CPUFreqHz *float64 `json:"cpu_freq_hz"`
-	DiskReadBps *float64 `json:"disk_read_bps"`
+	At           int64    `json:"at"`
+	CPU          *float64 `json:"cpu"`
+	RAM          *float64 `json:"ram"`
+	RX           *float64 `json:"rx"`
+	TX           *float64 `json:"tx"`
+	Count        int      `json:"count"`
+	Temp         *float64 `json:"temp"`
+	CPUFreqHz    *float64 `json:"cpu_freq_hz"`
+	DiskReadBps  *float64 `json:"disk_read_bps"`
 	DiskWriteBps *float64 `json:"disk_write_bps"`
 }
 

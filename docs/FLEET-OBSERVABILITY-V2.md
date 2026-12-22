@@ -48,3 +48,7 @@ Physical fleet identities, addresses and hardware inventories are maintained out
 - Browser E2E for 4-node summary, history ranges, gaps, hover/scrub, temperature series, light/dark mode, mobile layout, RBAC and unchanged console lifecycle.
 - API tests for version-1 to version-2 history migration, raw/rollup consistency, zero-vs-null semantics and retention.
 - Confirm the old CT167 snapshot remains the rollback point; UI-only rollback must not restore the SQLite DB.
+
+## Rollback
+
+The v1 binary refuses a v2 history metadata marker. With the hub stopped, verify a SQLite backup, set only `history_meta.version` back to 1, retain the additive metric columns and raw samples, and restore the previous binary and static assets. The v2 migration can re-run on already-present columns. Do not restore an older full database merely to undo frontend changes.
