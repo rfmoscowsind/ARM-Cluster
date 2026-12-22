@@ -20,6 +20,7 @@ const emit = defineEmits<{
   range: [value:string]
   openEvents: []
   openAlerts: []
+  manage: [view:string]
 }>()
 const ranges = ['1h','24h','7d','30d','90d','1y']
 const fresh = computed(()=>props.nodes.filter(n=>n.state==='fresh'))
@@ -63,7 +64,7 @@ const lastUpdate = computed(()=>Math.max(0,...fresh.value.map(node=>node.sample?
 const nodeName = (id:string) => props.nodes.find(node=>node.id===id)?.name||id
 const agentState = (node:NodeRow) => node.state==='fresh'?'Reporting':node.state==='stale'?'Stale':'Offline'
 const activeAlertCount = computed(()=>activeAlerts.value.length)
-const pendingUpdateLabel = computed(()=> 'Not managed by this UI yet')
+const pendingUpdateLabel = computed(()=> versions.value.length?'See agent management':'Version not reported')
 </script>
 
 <template>
@@ -124,21 +125,7 @@ const pendingUpdateLabel = computed(()=> 'Not managed by this UI yet')
   </div><p class="compact-history-note">Missing samples remain gaps · {{step>=60000?'Bucket averages':(step/1000)+'-second buckets'}} · current fresh-node cohort</p>
  </section>
 
- <section class="panel workflow-panel">
-  <div class="panel-head"><div><h2>Agent &amp; provisioning</h2><small>Controlled fleet operations · no device changes from this preview</small></div><span class="quiet">Workflow design</span></div>
-  <div class="workflow-grid">
-   <div class="workflow-card">
-    <div class="workflow-title"><Icon name="agent"/><div><strong>Agent rollout</strong><small>Update telemetry agents with staged verification</small></div><span class="workflow-state">Planned</span></div>
-    <ol class="workflow-steps"><li>Stage signed artifact</li><li>Verify checksum</li><li>Canary on one node</li><li>Health validation</li><li>Rollback if needed</li></ol>
-    <div class="workflow-foot"><span>Current versions are shown only when reported by the agent.</span><button disabled title="Secure rollout API is not implemented yet">Rollout unavailable</button></div>
-   </div>
-   <div class="workflow-card">
-    <div class="workflow-title"><Icon name="node"/><div><strong>Provision new STB</strong><small>Enroll a physical unit into ARM Cluster</small></div><span class="workflow-state">Planned</span></div>
-    <ol class="workflow-steps"><li>One-time enrollment</li><li>Identity &amp; host-key verification</li><li>Hardware &amp; eMMC check</li><li>Install telemetry agent</li><li>First telemetry received</li><li>Auto-add to resource tree</li></ol>
-    <div class="workflow-foot"><span>Existing SSH identities and device passwords are not reused as enrollment tokens.</span><button disabled title="Enrollment API is not implemented yet">Provision unavailable</button></div>
-   </div>
-  </div>
- </section>
+ <section class="panel workflow-panel"><div class="panel-head"><h2>Fleet management</h2><span class="quiet">Operator controls</span></div><div class="fleet-management-links"><button @click="emit('manage','Agent Management')"><Icon name="agent"/>Agent management</button><button @click="emit('manage','Provisioning')"><Icon name="node"/>Provisioning</button><button @click="emit('manage','SSH Keys')"><Icon name="system"/>Root SSH keys</button><button @click="emit('manage','Tasks')"><Icon name="tasks"/>Fleet tasks</button></div><p class="compact-history-note">Privileged operations require verified root management credentials, explicit confirmation and task verification.</p></section>
 
  <div class="bottom-grid">
   <section class="panel"><div class="panel-head"><div><h2>Active alerts</h2><small>Current conditions across the fleet</small></div><span class="quiet">{{activeAlertCount}} active</span></div>

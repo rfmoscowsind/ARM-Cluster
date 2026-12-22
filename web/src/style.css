@@ -371,3 +371,26 @@ dt:last-of-type,dd:last-child{border-bottom:0}
 @container (min-width:900px){.compact-fleet .overview-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.compact-fleet .overview-metric:nth-child(-n+2){border-bottom:0}.compact-fleet .overview-metric:nth-child(2){border-right:1px solid var(--line-soft)}}
 @container (max-width:899px){.compact-fleet .overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.compact-fleet .overview-metric:nth-child(-n+2){border-bottom:1px solid var(--line-soft)}.compact-fleet .overview-metric:nth-child(2){border-right:0}.compact-fleet .fleet-middle-grid{grid-template-columns:minmax(0,1fr)}}
 @container (max-width:480px){.compact-fleet .overview-metrics{grid-template-columns:minmax(0,1fr)}.compact-fleet .overview-metric{border-right:0;border-bottom:1px solid var(--line-soft)}.compact-fleet .overview-metric:last-child{border-bottom:0}.compact-fleet .panel-head{flex-wrap:wrap}.compact-fleet .fleet-health-list>div{flex-wrap:wrap}}
+
+/* Fleet operation workspace */
+.fleet-management .panel{margin-bottom:8px}
+.fleet-management .panel-head{min-height:32px;padding:6px 12px}
+.fleet-management-links,.fleet-release-strip{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px}
+.fleet-release-strip{gap:8px 24px;color:var(--secondary);font-size:12px;border-bottom:1px solid var(--line-soft)}
+.fleet-management-links button{display:inline-flex;align-items:center;gap:6px}
+.fleet-action-cell{white-space:normal}
+.fleet-action-cell button{margin:2px 4px 2px 0}
+.fleet-form-fields,.fleet-confirm-form{display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px;padding:12px}
+.fleet-form-fields label,.fleet-confirm-form label{display:grid;gap:4px;font-size:12px;color:var(--secondary);flex:1;min-width:160px}
+.fleet-form-fields input,.fleet-confirm-form input{width:100%;min-width:0}
+.fleet-confirm-form p{width:100%;margin:0}
+.fleet-confirm-form .fleet-inline-check{display:flex;flex-direction:row;align-items:center;gap:6px;flex:1 0 100%}
+.fleet-confirm-form .fleet-inline-check input{width:auto}
+.fleet-bootstrap,.fleet-enrollment-result{padding:10px 12px;border-top:1px solid var(--line-soft);font-size:12px}
+.fleet-bootstrap p,.fleet-enrollment-result p{margin:6px 0;color:var(--secondary)}
+.fleet-bootstrap pre{margin:6px 0;padding:8px;background:var(--canvas);border:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px}
+.fleet-power-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line-soft)}
+.fleet-power-row>div{flex:1;min-width:160px}
+.fleet-power-row small{display:block;margin-top:3px}
+.fleet-management td code{overflow-wrap:anywhere}
+@media(max-width:760px){.fleet-form-fields label,.fleet-confirm-form label{min-width:100%}.fleet-management .panel-head{flex-wrap:wrap}.compact-node-head .page-actions{flex-wrap:wrap;justify-content:flex-end}.fleet-management-links button{flex:1 1 auto}}

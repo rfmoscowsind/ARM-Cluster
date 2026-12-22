@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -311,6 +312,11 @@ func collect(node, instance string, seq uint64, prev counters) (protocol.Sample,
 	s.Services, s.ServicesAt = cur.services, cur.servicesAt
 	return s, cur
 }
+var agentVersion = "development"
+func ownBuild() string {
+	f, err := os.Open("/proc/self/exe"); if err != nil { return "" }; defer f.Close()
+	h := sha256.New(); if _,err=io.Copy(h,f);err!=nil {return ""};return hex.EncodeToString(h.Sum(nil))
+}
 func main() {
 	path := flag.String("config", "/etc/madn-arm-agent/config.json", "config file")
 	flag.Parse()
@@ -345,10 +351,13 @@ func main() {
 	var prev counters
 	var seq uint64
 	var fails int
+	build, bootID := ownBuild(), read("/proc/sys/kernel/random/boot_id")
+	if !protocol.BootIdentity.MatchString(bootID) {bootID=""}
 	log.Print("telemetry agent started")
 	for {
 		seq++
 		s, c := collect(cfg.Node, instance, seq, prev)
+		s.AgentVersion, s.AgentBuild, s.BootID = agentVersion, build, bootID
 		prev = c
 		data, _ := json.Marshal(s)
 		req, err := http.NewRequest("POST", cfg.URL+"/api/v1/telemetry", bytes.NewReader(data))

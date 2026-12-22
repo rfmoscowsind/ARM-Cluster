@@ -6,9 +6,11 @@ import '@xterm/xterm/css/xterm.css'
 import Icon from './Icon.vue'
 import HistoryChart from './HistoryChart.vue'
 import FleetDashboard from './FleetDashboard.vue'
+import FleetManagement from './FleetManagement.vue'
 
-const views=['Summary','Console','System','Network','Storage','Services','Agent','Alerts']
-const datacenterViews=['Summary','Nodes','Alerts','Events']
+const views=['Summary','Console','System','Network','Storage','Services','Agent','SSH Keys','Power Management','Tasks','Alerts']
+const datacenterViews=['Summary','Nodes','Agent Management','Provisioning','SSH Keys','Tasks','Alerts','Events']
+const fleetIntent=ref('')
 const ranges=['1h','24h','7d','30d','90d','1y']
 const role=ref(''),username=ref('admin'),password=ref(''),error=ref(''),nodes=ref<any[]>([]),selected=ref(''),view=ref('Summary'),events=ref<any[]>([]),alertRows=ref<any[]>([]),history=ref<any[]>([]),clusterHistory=ref<any[]>([]),theme=ref<'dark'|'light'>('dark')
 const range=ref('1h'),windowStart=ref(0),windowEnd=ref(0),bucketStep=ref(5000),search=ref(''),treeOpen=ref(false),clusterOpen=ref(true),tasksOpen=ref(false),firstLoad=ref(true),historyLoading=ref(false),lastRefresh=ref(0),refreshing=ref(false),authBusy=ref(false),booting=ref(true)
@@ -80,11 +82,11 @@ function clearConsoleSessions(){try{sessionStorage.removeItem(consoleSessionKey)
 function saveConsoleNavigation(){try{sessionStorage.setItem(consoleNavKey,JSON.stringify({node:selected.value,view:view.value}))}catch{}}
 function applyTheme(){document.documentElement.dataset.theme=theme.value;try{localStorage.setItem('madn-arm-theme',theme.value)}catch{}}
 function toggleTheme(){theme.value=theme.value==='dark'?'light':'dark';applyTheme()}
-function viewIcon(v:string){const icons:Record<string,string>={Summary:'summary',Nodes:'node',Console:'console',System:'system',Network:'network',Storage:'storage',Services:'services',Agent:'agent',Alerts:'alerts',Events:'tasks'};return icons[v]||'summary'}
+function viewIcon(v:string){const icons:Record<string,string>={Summary:'summary',Nodes:'node',Console:'console',System:'system',Network:'network',Storage:'storage',Services:'services',Agent:'agent','Agent Management':'agent',Provisioning:'node','SSH Keys':'system','Power Management':'system',Tasks:'tasks',Alerts:'alerts',Events:'tasks'};return icons[v]||'summary'}
 function closeConsole(){
  consoleEpoch++;const old=ws;ws=undefined;old?.close();observer?.disconnect();observer=undefined;cancelAnimationFrame(fitFrame);term?.dispose();term=undefined;consoleState.value='Disconnected';consolePassword.value='';consoleError.value=''
 }
-function resetSession(){epoch++;closeConsole();clearConsoleSessions();consoleResumeAvailable.value=false;role.value='';nodes.value=[];history.value=[];clusterHistory.value=[];events.value=[];alertRows.value=[];selected.value='';view.value='Summary';range.value='1h';search.value='';treeOpen.value=false;clusterOpen.value=true;tasksOpen.value=false;firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;clusterHistoryAt=0;error.value='';password.value='';username.value='admin'}
+function resetSession(){fleetIntent.value='';epoch++;closeConsole();clearConsoleSessions();consoleResumeAvailable.value=false;role.value='';nodes.value=[];history.value=[];clusterHistory.value=[];events.value=[];alertRows.value=[];selected.value='';view.value='Summary';range.value='1h';search.value='';treeOpen.value=false;clusterOpen.value=true;tasksOpen.value=false;firstLoad.value=true;lastRefresh.value=0;refreshing.value=false;historyLoading.value=false;clusterHistoryAt=0;error.value='';password.value='';username.value='admin'}
 async function loadClusterHistory(e:number,source:any[]){
  const targets=source.filter(n=>n.state==='fresh'&&n.sample)
  if(!targets.length){clusterHistory.value=[];clusterHistoryAt=Date.now();historyLoading.value=false;return}
@@ -155,7 +157,8 @@ async function logout(){try{await api('logout',{});resetSession()}catch(e:any){e
 async function ackAlert(id:number){try{await api('alerts/'+id+'/ack',{});epoch++;await refresh()}catch(e:any){error.value=e.message}}
 function resetHistory(){history.value=[];clusterHistory.value=[];windowStart.value=0;windowEnd.value=0;clusterHistoryAt=0;historyLoading.value=true}
 function setRange(r:string){if(range.value===r)return;epoch++;range.value=r;resetHistory();refresh()}
-function choose(id:string,v='Summary'){epoch++;closeConsole();selected.value=id;view.value=v;consoleResumeAvailable.value=v==='Console'&&Boolean(savedConsoleSession(id));if(id&&!filteredNodes.value.some(n=>n.id===id))search.value='';treeOpen.value=false;saveConsoleNavigation();resetHistory();refresh()}
+function openPower(action:string){choose(selected.value,'Power Management');fleetIntent.value=action}
+function choose(id:string,v='Summary'){fleetIntent.value='';epoch++;closeConsole();selected.value=id;view.value=v;consoleResumeAvailable.value=v==='Console'&&Boolean(savedConsoleSession(id));if(id&&!filteredNodes.value.some(n=>n.id===id))search.value='';treeOpen.value=false;saveConsoleNavigation();resetHistory();refresh()}
 async function connect(){
   if(role.value!=='admin'||!node.value?.console||consoleBusy.value||ws)return
   const n=node.value.id,attempt=++consoleEpoch
@@ -288,6 +291,8 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
     </div>
     <h1 v-else class="compact-fleet-title">Datacenter · Summary</h1>
     <div class="page-actions">
+     <button v-if="node&&role==='admin'&&view==='Summary'" @click="openPower('reboot')">Reboot</button>
+     <button v-if="node&&role==='admin'&&view==='Summary'" @click="openPower('shutdown')">Shutdown</button>
      <button v-if="node&&role==='admin'&&node.console&&view!=='Console'" @click="choose(selected,'Console')"><Icon name="console"/>Console</button>
      <button class="toolbar-button" :disabled="refreshing" aria-label="Refresh telemetry" title="Refresh telemetry" @click="refresh"><Icon name="refresh"/>Refresh</button>
     </div>
@@ -296,7 +301,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
    <div v-if="firstLoad" class="empty-panel" role="status">Loading infrastructure…</div>
    <template v-else-if="!selected">
     <template v-if="view==='Summary'">
-     <FleetDashboard :nodes="nodes" :history="clusterHistory" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading" :range="range" :events="events" :alerts="alertRows" @select="(id)=>choose(id)" @range="setRange" @open-events="choose('','Events')" @open-alerts="choose('','Alerts')"/>
+     <FleetDashboard :nodes="nodes" :history="clusterHistory" :start="windowStart" :end="windowEnd" :step="bucketStep" :loading="historyLoading" :range="range" :events="events" :alerts="alertRows" @select="(id)=>choose(id)" @range="setRange" @open-events="choose('','Events')" @open-alerts="choose('','Alerts')" @manage="v=>choose('',v)"/>
     </template>
     <template v-else-if="view==='Nodes'">
      <section class="panel"><div class="panel-head"><div><h2>Node inventory</h2><small>Registered ARM devices</small></div><span class="quiet">{{nodes.length}} nodes</span></div><div class="tablewrap"><table><thead><tr><th>Node</th><th>Address</th><th>Status</th><th>CPU cores</th><th>Memory</th><th>Root storage</th><th>Temperature</th><th>eMMC health</th></tr></thead><tbody><tr v-for="n in nodes" :key="n.id"><td><button class="link node-link" @click="choose(n.id)">{{n.name}}</button></td><td>{{n.address}}</td><td><span class="state"><span class="dot" :class="stateClass(n.state)"></span>{{prettyState(n.state)}}</span></td><td>{{n.sample?.cores??'—'}}</td><td>{{bytes(n.sample?.ram_used)}} / {{bytes(n.sample?.ram_total)}}</td><td>{{bytes(n.sample?.disk_used)}} / {{bytes(n.sample?.disk_total)}}</td><td>{{num(n.sample?.temp,' °C')}}</td><td><span class="state" :class="'text-'+wear(n.sample).tone">{{wear(n.sample).text}}</span></td></tr></tbody></table></div></section>
@@ -304,6 +309,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
     <template v-else-if="view==='Alerts'">
      <section class="panel"><div class="panel-head"><div><h2>Cluster alerts</h2><small>Active and resolved conditions</small></div><span class="quiet">{{activeAlerts.length}} active</span></div><div class="tablewrap"><table><thead><tr><th>Severity</th><th>Node</th><th>Condition</th><th>State</th><th>Opened</th><th>Action</th></tr></thead><tbody><tr v-for="a in alertRows" :key="a.id"><td><span class="state" :class="'text-'+(a.severity==='critical'?'bad':'warn')"><span class="dot" :class="a.severity==='critical'?'bad':'warn'"></span>{{a.severity}}</span></td><td>{{nodeName(a.node)}}</td><td>{{a.message}}</td><td>{{a.resolved?'Resolved':a.ack_at?'Acknowledged':'Active'}}</td><td>{{stamp(a.opened)}}</td><td><button v-if="role==='admin'&&!a.resolved&&!a.ack_at" class="row-action" @click="ackAlert(a.id)">Acknowledge</button><button v-else class="row-action" @click="choose(a.node,'Alerts')">Open node</button></td></tr><tr v-if="!alertRows.length"><td colspan="6" class="empty-cell">No alerts recorded</td></tr></tbody></table></div></section>
     </template>
+    <FleetManagement v-else-if="['Agent Management','Provisioning','SSH Keys','Tasks'].includes(view)" :mode="view" :nodes="nodes" :role="role" :api="api" @refresh="refresh"/>
     <template v-else-if="view==='Events'">
      <section class="panel"><div class="panel-head"><div><h2>Task history</h2><small>Recent management operations</small></div><span class="quiet">{{events.length}} events</span></div><div class="tablewrap"><table><thead><tr><th>Time</th><th>Actor</th><th>Event</th><th>Node</th></tr></thead><tbody><tr v-for="(e,i) in events" :key="i"><td>{{stamp(e.at)}}</td><td>{{e.actor}}</td><td>{{e.kind}}</td><td>{{e.node?nodeName(e.node):'—'}}</td></tr><tr v-if="!events.length"><td colspan="4" class="empty-cell">No events</td></tr></tbody></table></div></section>
     </template>
@@ -345,7 +351,11 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
     </template>
     <section v-else-if="view==='Storage'" class="panel"><div class="panel-head"><h2>Root filesystem &amp; eMMC</h2><span class="state" :class="'text-'+wear(sample).tone"><span class="dot" :class="wear(sample).tone"></span>{{wear(sample).text}}</span></div><div class="storage-usage"><div><strong>{{pct(sample?.disk_used,sample?.disk_total)}}</strong><span>{{bytes(sample?.disk_used)}} / {{bytes(sample?.disk_total)}}</span></div><div class="meter large" v-if="ratio(sample?.disk_used,sample?.disk_total)!=null"><i :class="{hot:(ratio(sample?.disk_used,sample?.disk_total)??0)>=95,warning:(ratio(sample?.disk_used,sample?.disk_total)??0)>=85}" :style="{width:pct(sample?.disk_used,sample?.disk_total)}"></i></div></div><dl class="detail-list"><dt>eMMC model</dt><dd>{{sample?.emmc||'Unavailable'}}</dd><dt>Lifetime A / B</dt><dd><code>{{sample?.lifetime||'Unavailable'}}</code></dd><dt>Pre-EOL</dt><dd><code>{{sample?.pre_eol||'Unavailable'}}</code></dd></dl><p class="note">Endurance estimates are device-reported ranges, not precise remaining life. Back up data on high-wear devices.</p></section>
     <section v-else-if="view==='Services'" class="panel"><div class="panel-head"><div><h2>Reported service state</h2><small>Read-only systemd snapshot · {{stamp(sample?.services_at)}}</small></div></div><p v-if="!sample?.services||!Object.keys(sample.services).length" class="empty-cell">Service data unavailable</p><div v-else class="tablewrap" tabindex="0" aria-label="Services table"><table><thead><tr><th>Unit</th><th>Last reported state</th></tr></thead><tbody><tr v-for="(status,name) in sample.services" :key="name"><td>{{name}}</td><td><span class="state"><span class="dot" :class="status==='active'?'good':status==='failed'?'bad':'muted'"></span>{{status}}</span></td></tr></tbody></table></div></section>
-    <section v-else-if="view==='Agent'" class="panel"><div class="panel-head"><h2>Telemetry agent</h2><span class="state"><span class="dot" :class="stateClass(node.state)"></span>{{prettyState(node.state)}}</span></div><dl class="detail-list"><dt>Latest sample</dt><dd>{{stamp(sample?.at)}}</dd><dt>Sequence</dt><dd>{{sample?.seq||'—'}}</dd><dt>Agent version</dt><dd>{{sample?.agent_version||'Not reported by installed agent'}}</dd><dt>Transport</dt><dd>HTTPS push</dd><dt>Remote execution</dt><dd>Disabled</dd></dl></section>
+    <template v-else-if="view==='Agent'">
+     <section  class="panel"><div class="panel-head"><h2>Telemetry agent</h2><span class="state"><span class="dot" :class="stateClass(node.state)"></span>{{prettyState(node.state)}}</span></div><dl class="detail-list"><dt>Latest sample</dt><dd>{{stamp(sample?.at)}}</dd><dt>Sequence</dt><dd>{{sample?.seq||'—'}}</dd><dt>Agent version</dt><dd>{{sample?.agent_version||'Not reported by installed agent'}}</dd><dt>Transport</dt><dd>HTTPS push</dd><dt>Remote execution by telemetry agent</dt><dd>Disabled</dd><dt>Build SHA-256</dt><dd><code>{{sample?.agent_build||'Not reported'}}</code></dd></dl></section>
+     <FleetManagement :mode="view" :nodes="nodes" :role="role" :selected="selected" :api="api" @refresh="refresh"/>
+    </template>
+    <FleetManagement v-else-if="['SSH Keys','Power Management','Tasks'].includes(view)" :mode="view" :nodes="nodes" :role="role" :selected="selected" :intent="fleetIntent" :api="api" @refresh="refresh"/>
     <section v-else-if="view==='Alerts'" class="panel"><div class="panel-head"><div><h2>Alert history</h2><small>Acknowledgment does not resolve a condition</small></div><span class="quiet">{{nodeAlerts.filter(a=>!a.resolved).length}} active</span></div><p v-if="!nodeAlerts.length" class="empty-cell">No recorded alerts</p><div v-else class="tablewrap" tabindex="0" aria-label="Alerts table"><table class="alert-table"><thead><tr><th>Severity</th><th>Condition</th><th>State</th><th>Opened</th><th>Action</th></tr></thead><tbody><tr v-for="a in nodeAlerts" :key="a.id"><td><span class="state" :class="'text-'+(a.severity==='critical'?'bad':'warn')"><span class="dot" :class="a.severity==='critical'?'bad':'warn'"></span>{{a.severity}}</span></td><td>{{a.message}}</td><td>{{a.resolved?'Resolved':a.ack_at?'Acknowledged':'Active'}}</td><td>{{stamp(a.opened)}}</td><td><button v-if="role==='admin'&&!a.resolved&&!a.ack_at" @click="ackAlert(a.id)">Acknowledge</button><span v-else>—</span></td></tr></tbody></table></div></section>
     <section v-else-if="view==='Console'" class="panel console-panel"><div class="panel-head"><h2>Shell</h2><span class="state"><span class="dot" :class="consoleState==='Connected'?'good':consoleState==='Connection error'?'bad':'muted'"></span>{{consoleState}}</span></div>
      <p v-if="!node.console||role!=='admin'" class="empty-cell">Console unavailable for this node or role</p>

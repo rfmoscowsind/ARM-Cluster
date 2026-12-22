@@ -31,6 +31,8 @@ type Node struct {
 	Address        string `json:"address"`
 	TokenHash      string `json:"token_hash"`
 	SSHUser        string `json:"ssh_user"`
+	RootSSHKey string `json:"root_ssh_key,omitempty"`
+	RootSSHFingerprint string `json:"root_ssh_fingerprint,omitempty"`
 	SSHKey         string `json:"ssh_key"`
 	SSHFingerprint string `json:"ssh_fingerprint"`
 }
@@ -47,6 +49,9 @@ type Config struct {
 	ViewerHash         string `json:"viewer_hash,omitempty"`
 	ViewerPasswordHash string `json:"viewer_password_hash,omitempty"`
 	Nodes              []Node `json:"nodes"`
+	FleetEnabled bool `json:"fleet_enabled,omitempty"`
+	FleetSubnet string `json:"fleet_subnet,omitempty"`
+	FleetReleaseDir string `json:"fleet_release_dir,omitempty"`
 }
 type Session struct {
 	Role    string
@@ -66,6 +71,12 @@ type Hub struct {
 	active        chan struct{}
 	consoleMu     sync.Mutex
 	consoles      map[string]*ConsoleSession
+	fleetAttempts int
+	fleetAttemptWindow time.Time
+	fleetMu sync.Mutex
+	fleetReleaseMu sync.Mutex
+	fleetReleaseAt time.Time
+	fleetRelease fleetRelease
 	attempts      int
 	attemptWindow time.Time
 	dialSSH       func(string, string, time.Duration) (net.Conn, error)
@@ -188,6 +199,7 @@ func newHub(c Config) (*Hub, error) {
 		db.Close()
 		return nil, e
 	}
+	if e = h.initFleet(); e != nil { db.Close(); return nil, e }
 	return h, nil
 }
 func (h *Hub) event(role, kind, node string) {
@@ -310,7 +322,7 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid sample")
 		return
 	}
-	n, ok := h.nodes[s.Node]
+	n, ok := h.ingestNode(s.Node)
 	if !ok || !matches(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), n.TokenHash) || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		fail(w, 401, "agent denied")
 		return
@@ -326,6 +338,11 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if _, static := h.nodes[s.Node]; !static {
+		result, err := tx.Exec("UPDATE fleet_nodes SET state='active', enrollment_hash='' WHERE id=? AND token_hash=? AND (state='active' OR (state='claimed' AND expires>?))", s.Node, n.TokenHash, time.Now().UnixMilli())
+		if err != nil { fail(w, 503, "registration unavailable"); return }
+		count, err := result.RowsAffected(); if err != nil || count != 1 { fail(w, 401, "registration expired"); return }
+	}
 	var old []byte
 	e = tx.QueryRow("SELECT body FROM samples WHERE node=? AND instance=? AND seq=?", s.Node, s.Instance, s.Seq).Scan(&old)
 	if e == nil {
@@ -400,7 +417,8 @@ func stateAt(now time.Time, at int64) string {
 }
 func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 	out := []NodeView{}
-	for _, n := range h.cfg.Nodes {
+	registered, err := h.registeredNodes(); if err != nil { fail(w, 503, "inventory unavailable"); return }
+	for _, n := range registered {
 		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
 		var data []byte
 		e := h.db.QueryRow("SELECT body,received FROM node_latest WHERE node=?", n.ID).Scan(&data, &v.Received)
@@ -473,6 +491,12 @@ func (h *Hub) handler() http.Handler {
 	m.HandleFunc("POST /api/v1/console/{id}/attach", h.auth(h.attachTicket))
 	m.HandleFunc("POST /api/v1/console/{id}/end", h.auth(h.endConsole))
 	m.HandleFunc("GET /api/v1/console", h.auth(h.console))
+	m.HandleFunc("GET /api/v1/fleet", h.auth(h.fleetStatus))
+	m.HandleFunc("GET /api/v1/fleet/bundle", h.auth(h.fleetBundle))
+	m.HandleFunc("POST /api/v1/fleet/enrollment", h.auth(h.fleetEnrollment))
+	m.HandleFunc("POST /api/v1/enroll", h.enroll)
+	m.HandleFunc("POST /api/v1/fleet/key", h.auth(h.fleetKey))
+	m.HandleFunc("POST /api/v1/fleet/action", h.auth(h.fleetAction))
 	if h.cfg.Web != "" {
 		static := http.FileServer(http.Dir(h.cfg.Web))
 		m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {

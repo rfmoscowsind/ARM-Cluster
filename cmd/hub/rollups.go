@@ -179,7 +179,7 @@ type HistoryPoint struct {
 
 func (h *Hub) history(w http.ResponseWriter, r *http.Request) {
 	node := r.PathValue("id")
-	if _, ok := h.nodes[node]; !ok {
+	if _, ok := h.registeredNode(node); !ok {
 		fail(w, 404, "node not found")
 		return
 	}
