@@ -416,3 +416,10 @@ dt:last-of-type,dd:last-child{border-bottom:0}
 .emmc-explanation strong{color:var(--secondary)}
 @media(max-width:1000px){.storage-layout{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:560px){.wear-summary-grid,.emmc-health-grid{grid-template-columns:minmax(0,1fr)}.wear-summary-grid>div{display:grid;grid-template-columns:88px minmax(0,1fr);align-items:baseline}.wear-summary-grid code{grid-column:2}}
+
+
+/* Static hardware identity in the node inventory. */
+.fleet-table .node-hardware{display:block;padding-left:21px;color:var(--secondary);white-space:normal;max-width:260px;overflow-wrap:anywhere}
+.hardware-cell{min-width:190px;white-space:normal}
+.hardware-cell strong{display:block;font-size:11px;font-weight:600}
+.hardware-cell small{display:block;font-size:10px;color:var(--muted);line-height:1.35}

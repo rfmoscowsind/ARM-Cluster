@@ -29,6 +29,9 @@ type Node struct {
 	ID                 string `json:"id"`
 	Name               string `json:"name"`
 	Address            string `json:"address"`
+	BoardModel         string `json:"board_model,omitempty"`
+	SoCModel           string `json:"soc_model,omitempty"`
+	CPUTopology        string `json:"cpu_topology,omitempty"`
 	TokenHash          string `json:"token_hash"`
 	SSHUser            string `json:"ssh_user"`
 	RootSSHKey         string `json:"root_ssh_key,omitempty"`
@@ -86,8 +89,11 @@ type Hub struct {
 type NodeView struct {
 	ID       string           `json:"id"`
 	Name     string           `json:"name"`
-	Address  string           `json:"address"`
-	State    string           `json:"state"`
+	Address     string           `json:"address"`
+	BoardModel  string           `json:"board_model,omitempty"`
+	SoCModel    string           `json:"soc_model,omitempty"`
+	CPUTopology string           `json:"cpu_topology,omitempty"`
+	State       string           `json:"state"`
 	Received int64            `json:"received"`
 	Sample   *protocol.Sample `json:"sample"`
 	Console  bool             `json:"console"`
@@ -167,7 +173,7 @@ func newHub(c Config) (*Hub, error) {
 	}
 	for _, n := range c.Nodes {
 		ip := net.ParseIP(n.Address)
-		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name) > 128 || addresses[ip.String()] || hashes[n.TokenHash] {
+		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name) > 128 || len(n.BoardModel) > 128 || len(n.SoCModel) > 128 || len(n.CPUTopology) > 128 || addresses[ip.String()] || hashes[n.TokenHash] {
 			return nil, errors.New("invalid node")
 		}
 		if _, ok := h.nodes[n.ID]; ok {
@@ -442,7 +448,7 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, n := range registered {
-		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
+		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, BoardModel: n.BoardModel, SoCModel: n.SoCModel, CPUTopology: n.CPUTopology, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
 		var data []byte
 		e := h.db.QueryRow("SELECT body,received FROM node_latest WHERE node=?", n.ID).Scan(&data, &v.Received)
 		if e == nil {

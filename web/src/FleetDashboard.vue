@@ -4,7 +4,7 @@ import Icon from './Icon.vue'
 import HistoryChart from './HistoryChart.vue'
 import {storageHealth} from './telemetry'
 
-type NodeRow = {id:string;name:string;address:string;state:string;sample?:any;received?:number;alerts?:any[]}
+type NodeRow = {id:string;name:string;address:string;board_model?:string;soc_model?:string;cpu_topology?:string;state:string;sample?:any;received?:number;alerts?:any[]}
 const props = defineProps<{
   nodes: NodeRow[]
   history: any[]
@@ -80,7 +80,7 @@ const pendingUpdateLabel = computed(()=> versions.value.length?'See agent manage
    <div class="panel-head"><div><h2>Node inventory</h2></div><span class="quiet">{{nodes.length}} registered</span></div>
    <div class="tablewrap"><table class="fleet-table"><thead><tr><th>Node</th><th>Status</th><th>CPU</th><th>RAM</th><th title="Root filesystem capacity; separate from eMMC flash endurance.">Storage</th><th title="CPU/SoC thermal sensor, not ambient temperature.">Temperature</th><th title="Current CPU cpufreq policy frequency.">Frequency</th><th title="eMMC EXT_CSD endurance estimate and reserved-block status.">eMMC wear</th><th>Agent</th></tr></thead>
     <tbody><tr v-for="node in nodes" :key="node.id">
-     <td><button class="link node-link" @click="emit('select',node.id)"><Icon name="node"/>{{node.name}}</button><small class="node-address">{{node.address}}</small></td>
+     <td><button class="link node-link" @click="emit('select',node.id)"><Icon name="node"/>{{node.name}}</button><small class="node-hardware" :title="[node.board_model,node.soc_model,node.cpu_topology].filter(Boolean).join(' · ')">{{node.soc_model||'SoC not recorded'}} · {{node.cpu_topology||'CPU topology not recorded'}}</small><small class="node-address">{{node.board_model||'Board not recorded'}} · {{node.address}}</small></td>
      <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':node.state==='stale'?'warn':node.state==='offline telemetry'?'bad':'muted'"></span>{{node.state==='fresh'?'Online':node.state==='stale'?'Stale':node.state==='never seen'?'Never seen':'Offline'}}</span></td>
      <td>{{num(node.sample?.cpu,'%')}}</td>
      <td>{{pct(node.sample?.ram_used,node.sample?.ram_total)}}</td><td>{{pct(node.sample?.disk_used,node.sample?.disk_total)}}</td>

@@ -51,3 +51,57 @@ func TestIngestAndAuth(t *testing.T) {
 		t.Fatal("origin accepted")
 	}
 }
+
+
+func TestNodeInventoryIncludesStaticHardwareMetadata(t *testing.T) {
+	h, err := newHub(Config{
+		Origin:    "https://lab.example",
+		AdminHash: digest("admin-secret"),
+		DB:        filepath.Join(t.TempDir(), "hardware-inventory.db"),
+		Nodes: []Node{{
+			ID:          "stb22",
+			Name:        "STB22 armbian-server-22",
+			Address:     "192.168.0.22",
+			TokenHash:   digest("agent-secret"),
+			BoardModel:  "ZTE B860H",
+			SoCModel:    "Amlogic S905X (Meson GXL)",
+			CPUTopology: "4× Cortex-A53",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.db.Close()
+
+	mux := h.handler()
+	login := httptest.NewRequest(http.MethodPost, "/api/v1/login", bytes.NewBufferString(`{"token":"admin-secret"}`))
+	login.Header.Set("Origin", "https://lab.example")
+	loginResponse := httptest.NewRecorder()
+	mux.ServeHTTP(loginResponse, login)
+	if loginResponse.Code != http.StatusOK {
+		t.Fatalf("login status = %d, body=%s", loginResponse.Code, loginResponse.Body.String())
+	}
+	cookies := loginResponse.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("login did not issue a session cookie")
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/nodes", nil)
+	request.AddCookie(cookies[0])
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("nodes status = %d, body=%s", response.Code, response.Body.String())
+	}
+	var nodes []NodeView
+	if err := json.Unmarshal(response.Body.Bytes(), &nodes); err != nil {
+		t.Fatal(err)
+	}
+	if len(nodes) != 1 {
+		t.Fatalf("node count = %d", len(nodes))
+	}
+	got := nodes[0]
+	if got.BoardModel != "ZTE B860H" || got.SoCModel != "Amlogic S905X (Meson GXL)" || got.CPUTopology != "4× Cortex-A53" {
+		t.Fatalf("hardware metadata not exposed: %+v", got)
+	}
+}
