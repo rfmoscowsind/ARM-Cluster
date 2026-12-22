@@ -47,7 +47,10 @@ func syncAlerts(tx *sql.Tx, node, state string, s *protocol.Sample, now time.Tim
 	return nil
 }
 func (h *Hub) refreshAlerts(now time.Time) error {
-	nodes, e := h.registeredNodes(); if e != nil { return e }
+	nodes, e := h.registeredNodes()
+	if e != nil {
+		return e
+	}
 	tx, e := h.db.Begin()
 	if e != nil {
 		return e

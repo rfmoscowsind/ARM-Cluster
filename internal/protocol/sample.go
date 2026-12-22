@@ -21,9 +21,9 @@ type CoolingDevice struct {
 }
 type Sample struct {
 	Node             string            `json:"node"`
-	AgentVersion string `json:"agent_version,omitempty"`
-	AgentBuild string `json:"agent_build,omitempty"`
-	BootID string `json:"boot_id,omitempty"`
+	AgentVersion     string            `json:"agent_version,omitempty"`
+	AgentBuild       string            `json:"agent_build,omitempty"`
+	BootID           string            `json:"boot_id,omitempty"`
 	Instance         string            `json:"instance"`
 	Seq              uint64            `json:"seq"`
 	At               int64             `json:"at"`
@@ -64,7 +64,9 @@ func (s Sample) Validate(now time.Time) error {
 	if !ID.MatchString(s.Node) || !Instance.MatchString(s.Instance) || s.Seq == 0 || s.Seq > 1<<53 {
 		return errors.New("invalid identity")
 	}
-	if len(s.AgentVersion)>64 || (s.AgentBuild!="" && !BuildHash.MatchString(s.AgentBuild)) || (s.BootID!="" && !BootIdentity.MatchString(s.BootID)) { return errors.New("invalid build identity") }
+	if len(s.AgentVersion) > 64 || (s.AgentBuild != "" && !BuildHash.MatchString(s.AgentBuild)) || (s.BootID != "" && !BootIdentity.MatchString(s.BootID)) {
+		return errors.New("invalid build identity")
+	}
 	if s.At < now.Add(-30*time.Second).UnixMilli() || s.At > now.Add(30*time.Second).UnixMilli() {
 		return errors.New("sample outside clock window")
 	}

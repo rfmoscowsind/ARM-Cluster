@@ -26,15 +26,15 @@ import (
 )
 
 type Node struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Address        string `json:"address"`
-	TokenHash      string `json:"token_hash"`
-	SSHUser        string `json:"ssh_user"`
-	RootSSHKey string `json:"root_ssh_key,omitempty"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Address            string `json:"address"`
+	TokenHash          string `json:"token_hash"`
+	SSHUser            string `json:"ssh_user"`
+	RootSSHKey         string `json:"root_ssh_key,omitempty"`
 	RootSSHFingerprint string `json:"root_ssh_fingerprint,omitempty"`
-	SSHKey         string `json:"ssh_key"`
-	SSHFingerprint string `json:"ssh_fingerprint"`
+	SSHKey             string `json:"ssh_key"`
+	SSHFingerprint     string `json:"ssh_fingerprint"`
 }
 type Config struct {
 	Listen             string `json:"listen"`
@@ -49,9 +49,9 @@ type Config struct {
 	ViewerHash         string `json:"viewer_hash,omitempty"`
 	ViewerPasswordHash string `json:"viewer_password_hash,omitempty"`
 	Nodes              []Node `json:"nodes"`
-	FleetEnabled bool `json:"fleet_enabled,omitempty"`
-	FleetSubnet string `json:"fleet_subnet,omitempty"`
-	FleetReleaseDir string `json:"fleet_release_dir,omitempty"`
+	FleetEnabled       bool   `json:"fleet_enabled,omitempty"`
+	FleetSubnet        string `json:"fleet_subnet,omitempty"`
+	FleetReleaseDir    string `json:"fleet_release_dir,omitempty"`
 }
 type Session struct {
 	Role    string
@@ -62,24 +62,24 @@ type Ticket struct {
 	Expires                  time.Time
 }
 type Hub struct {
-	cfg           Config
-	db            *sql.DB
-	nodes         map[string]Node
-	mu            sync.Mutex
-	sessions      map[string]Session
-	tickets       map[string]Ticket
-	active        chan struct{}
-	consoleMu     sync.Mutex
-	consoles      map[string]*ConsoleSession
-	fleetAttempts int
+	cfg                Config
+	db                 *sql.DB
+	nodes              map[string]Node
+	mu                 sync.Mutex
+	sessions           map[string]Session
+	tickets            map[string]Ticket
+	active             chan struct{}
+	consoleMu          sync.Mutex
+	consoles           map[string]*ConsoleSession
+	fleetAttempts      int
 	fleetAttemptWindow time.Time
-	fleetMu sync.Mutex
-	fleetReleaseMu sync.Mutex
-	fleetReleaseAt time.Time
-	fleetRelease fleetRelease
-	attempts      int
-	attemptWindow time.Time
-	dialSSH       func(string, string, time.Duration) (net.Conn, error)
+	fleetMu            sync.Mutex
+	fleetReleaseMu     sync.Mutex
+	fleetReleaseAt     time.Time
+	fleetRelease       fleetRelease
+	attempts           int
+	attemptWindow      time.Time
+	dialSSH            func(string, string, time.Duration) (net.Conn, error)
 }
 type NodeView struct {
 	ID       string           `json:"id"`
@@ -199,7 +199,10 @@ func newHub(c Config) (*Hub, error) {
 		db.Close()
 		return nil, e
 	}
-	if e = h.initFleet(); e != nil { db.Close(); return nil, e }
+	if e = h.initFleet(); e != nil {
+		db.Close()
+		return nil, e
+	}
 	return h, nil
 }
 func (h *Hub) event(role, kind, node string) {
@@ -347,8 +350,15 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	if _, static := h.nodes[s.Node]; !static {
 		result, err := tx.Exec("UPDATE fleet_nodes SET state='active', enrollment_hash='' WHERE id=? AND token_hash=? AND (state='active' OR (state='claimed' AND expires>?))", s.Node, n.TokenHash, time.Now().UnixMilli())
-		if err != nil { fail(w, 503, "registration unavailable"); return }
-		count, err := result.RowsAffected(); if err != nil || count != 1 { fail(w, 401, "registration expired"); return }
+		if err != nil {
+			fail(w, 503, "registration unavailable")
+			return
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count != 1 {
+			fail(w, 401, "registration expired")
+			return
+		}
 	}
 	var old []byte
 	e = tx.QueryRow("SELECT body FROM samples WHERE node=? AND instance=? AND seq=?", s.Node, s.Instance, s.Seq).Scan(&old)
@@ -424,7 +434,11 @@ func stateAt(now time.Time, at int64) string {
 }
 func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 	out := []NodeView{}
-	registered, err := h.registeredNodes(); if err != nil { fail(w, 503, "inventory unavailable"); return }
+	registered, err := h.registeredNodes()
+	if err != nil {
+		fail(w, 503, "inventory unavailable")
+		return
+	}
 	for _, n := range registered {
 		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
 		var data []byte
