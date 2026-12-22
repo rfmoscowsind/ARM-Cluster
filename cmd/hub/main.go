@@ -327,6 +327,13 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "agent denied")
 		return
 	}
+	if _, static := h.nodes[s.Node]; !static {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || !net.ParseIP(n.Address).Equal(net.ParseIP(host)) {
+			fail(w, 403, "enrolled node address differs")
+			return
+		}
+	}
 	if e := s.Validate(time.Now()); e != nil {
 		fail(w, 400, e.Error())
 		return

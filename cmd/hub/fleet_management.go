@@ -9,6 +9,7 @@ import (
  "crypto/rsa"
  "crypto/sha256"
  "crypto/x509"
+ "database/sql"
  "encoding/base64"
  "encoding/hex"
  "encoding/json"
@@ -67,7 +68,7 @@ func (h *Hub) fleetKey(w http.ResponseWriter,r *http.Request){
  if !h.fleetAuthorize(w,r,b.fleetAuthRequest,b.ID){return}
  n,ok:=h.registeredNode(b.ID);if !ok{fail(w,404,"registered node required");return}
  h.fleetMu.Lock();defer h.fleetMu.Unlock()
- if k,e:=h.keyInfo(n.ID);e==nil{j(w,200,k);return}
+ if k,e:=h.keyInfo(n.ID);e==nil{j(w,200,k);return}else if e!=sql.ErrNoRows{fail(w,503,"key storage unavailable");return}
  pin:=n.RootSSHFingerprint
  if pin==""{pin=n.SSHFingerprint}
  if pin!=""&&b.HostPin!=""&&pin!=b.HostPin{fail(w,409,"host pin differs from operator inventory");return}
@@ -84,7 +85,7 @@ func (h *Hub) fleetKey(w http.ResponseWriter,r *http.Request){
   _,we:=file.Write(pem.EncodeToMemory(block));se:=file.Sync();ce:=file.Close()
   if we!=nil||se!=nil||ce!=nil{_ = os.Remove(path);fail(w,503,"key storage failed");return}
  }
- signer,e:=readManagementSigner(path);if e!=nil{fail(w,409,"operator root key not readable");return}
+ signer,e:=readManagementSigner(path);if e!=nil{if n.RootSSHKey==""{_ = os.Remove(path)};fail(w,409,"operator root key not readable");return}
  pub:=strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
  // The root helper is a forced command, installed explicitly by the owner.
  u,_:=url.Parse(h.cfg.Origin)

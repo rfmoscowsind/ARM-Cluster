@@ -44,7 +44,12 @@ func TestFleetEnrollmentAndAuthorization(t *testing.T){
  if _,ok:=h.registeredNode("node3");ok{t.Fatal("premature registration")}
  sample:=protocol.Sample{Node:"node3",Instance:"00112233445566778899aabbccddeeff",Seq:1,At:time.Now().UnixMilli(),Cores:4,RAMTotal:1024}
  // A claimed node appears in the tree only after a valid telemetry sample.
- if w=request(h,"POST","/api/v1/telemetry",sample,token,nil,"");w.Code!=200{t.Fatal("telemetry",w.Code,w.Body.String())}
+ ingest:=func(source string)*httptest.ResponseRecorder{
+  data,_:=json.Marshal(sample);r:=httptest.NewRequest("POST","/api/v1/telemetry",bytes.NewReader(data));r.RemoteAddr=source+":12345";r.Header.Set("Authorization","Bearer "+token)
+  w:=httptest.NewRecorder();h.handler().ServeHTTP(w,r);return w
+ }
+ if w=ingest("192.168.0.11");w.Code!=403{t.Fatal("wrong telemetry source",w.Code)}
+ if w=ingest("192.168.0.10");w.Code!=200{t.Fatal("telemetry",w.Code,w.Body.String())}
  if _,ok:=h.registeredNode("node3");!ok{t.Fatal("missing registered node")}
  w=request(h,"GET","/api/v1/fleet",nil,"",admin,"")
  if w.Code!=200||strings.Contains(w.Body.String(),code)||strings.Contains(w.Body.String(),token){t.Fatal("credential exposure")}

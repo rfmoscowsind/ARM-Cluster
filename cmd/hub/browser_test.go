@@ -21,6 +21,8 @@ func TestBrowserQA(t *testing.T) {
 		t.Skip("optional Chromium/Playwright fixture")
 	}
 	h := testHub(t)
+	h.cfg.FleetEnabled = true
+	h.cfg.FleetSubnet = "192.168.0.0/24"
 	web, e := filepath.Abs("../../web/dist")
 	if e != nil {
 		t.Fatal(e)
