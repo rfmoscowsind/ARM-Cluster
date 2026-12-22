@@ -9,6 +9,8 @@ import (
 
 var ID = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
 var Instance = regexp.MustCompile("^[a-f0-9]{32}$")
+var SourceCommit = regexp.MustCompile("^[a-f0-9]{40}$")
+var ReleaseVersion = regexp.MustCompile("^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$")
 var BuildHash = regexp.MustCompile("^[a-f0-9]{64}$")
 var BootIdentity = regexp.MustCompile("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
 var ServiceName = regexp.MustCompile("^[A-Za-z0-9_.@-]{1,96}[.]service$")
@@ -21,6 +23,7 @@ type CoolingDevice struct {
 }
 type Sample struct {
 	Node             string            `json:"node"`
+	AgentCommit      string            `json:"agent_commit,omitempty"`
 	AgentVersion     string            `json:"agent_version,omitempty"`
 	AgentBuild       string            `json:"agent_build,omitempty"`
 	BootID           string            `json:"boot_id,omitempty"`
@@ -50,6 +53,8 @@ type Sample struct {
 	Uptime           *float64          `json:"uptime"`
 	Temp             *float64          `json:"temp"`
 	DiskTotal        uint64            `json:"disk_total"`
+	DiskAvailable    *uint64           `json:"disk_available,omitempty"`
+	EMMCBytes        *uint64           `json:"emmc_bytes,omitempty"`
 	DiskUsed         uint64            `json:"disk_used"`
 	RX               *float64          `json:"rx"`
 	TX               *float64          `json:"tx"`
@@ -64,7 +69,7 @@ func (s Sample) Validate(now time.Time) error {
 	if !ID.MatchString(s.Node) || !Instance.MatchString(s.Instance) || s.Seq == 0 || s.Seq > 1<<53 {
 		return errors.New("invalid identity")
 	}
-	if len(s.AgentVersion) > 64 || (s.AgentBuild != "" && !BuildHash.MatchString(s.AgentBuild)) || (s.BootID != "" && !BootIdentity.MatchString(s.BootID)) {
+	if len(s.AgentVersion) > 64 || (s.AgentCommit != "" && !SourceCommit.MatchString(s.AgentCommit)) || (s.AgentBuild != "" && !BuildHash.MatchString(s.AgentBuild)) || (s.BootID != "" && !BootIdentity.MatchString(s.BootID)) {
 		return errors.New("invalid build identity")
 	}
 	if s.At < now.Add(-30*time.Second).UnixMilli() || s.At > now.Add(30*time.Second).UnixMilli() {
@@ -73,6 +78,8 @@ func (s Sample) Validate(now time.Time) error {
 	if s.Cores < 1 || s.Cores > 4096 || s.RAMTotal == 0 || s.RAMUsed > s.RAMTotal || s.SwapUsed > s.SwapTotal || s.DiskUsed > s.DiskTotal || len(s.Host) > 255 || len(s.Kernel) > 255 || len(s.Arch) > 32 || len(s.EMMC) > 64 || len(s.Lifetime) > 32 || len(s.PreEOL) > 16 {
 		return errors.New("invalid measurements")
 	}
+	if s.DiskAvailable != nil && *s.DiskAvailable > s.DiskTotal-s.DiskUsed { return errors.New("invalid filesystem available bytes") }
+	if s.EMMCBytes != nil && (*s.EMMCBytes == 0 || *s.EMMCBytes > 1<<52) { return errors.New("invalid eMMC capacity") }
 	if len(s.Services) > 32 || (len(s.Services) > 0 && (s.ServicesAt <= 0 || s.ServicesAt > s.At || s.At-s.ServicesAt > 120000)) {
 		return errors.New("invalid service snapshot")
 	}

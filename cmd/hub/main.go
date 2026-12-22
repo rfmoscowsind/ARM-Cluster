@@ -95,6 +95,10 @@ type NodeView struct {
 	CPUTopology string           `json:"cpu_topology,omitempty"`
 	State       string           `json:"state"`
 	Received int64            `json:"received"`
+	AgentRelease fleetRelease `json:"agent_release"`
+	AgentCheckedHash string `json:"agent_checked_hash,omitempty"`
+	AgentCheckedAt int64 `json:"agent_checked_at,omitempty"`
+	RootManagementReady bool `json:"root_management_ready"`
 	Sample   *protocol.Sample `json:"sample"`
 	Console  bool             `json:"console"`
 	Alerts   []Condition      `json:"alerts"`
@@ -447,6 +451,7 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "inventory unavailable")
 		return
 	}
+	release:=h.releaseSummary()
 	for _, n := range registered {
 		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, BoardModel: n.BoardModel, SoCModel: n.SoCModel, CPUTopology: n.CPUTopology, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
 		var data []byte
@@ -467,6 +472,8 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 			freshAt = v.Sample.At
 		}
 		v.State = state(freshAt)
+		v.AgentRelease = release
+		if k,e:=h.keyInfo(n.ID);e==nil && k.Status=="verified" {v.RootManagementReady=true;v.AgentCheckedHash=k.AgentHash;v.AgentCheckedAt=k.Checked}
 		v.Alerts = conditions(v.State, v.Sample)
 		out = append(out, v)
 	}

@@ -25,7 +25,9 @@ func (h *Hub) fleetBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	files := map[string][]byte{"agent": artifact, "signature": sig, "sha256": []byte(rel.Hash + "\n")}
-	for _, name := range []string{"release.pub", "ca.crt", "madn-arm-agent.service", "madn-arm-rootctl", "provision-arm-node.py"} {
+	names := []string{"release.pub", "ca.crt", "madn-arm-agent.service", "madn-arm-rootctl", "provision-arm-node.py"}
+	if rel.Version!="" { names=append(names,"release.json","release.json.sig") }
+	for _, name := range names {
 		data, e := readBounded(filepath.Join(h.cfg.FleetReleaseDir, name), 131072)
 		if e != nil {
 			fail(w, 409, "incomplete provisioning bundle")
@@ -35,7 +37,7 @@ func (h *Hub) fleetBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for _, name := range []string{"agent", "sha256", "signature", "release.pub", "ca.crt", "madn-arm-agent.service", "madn-arm-rootctl", "provision-arm-node.py"} {
+	for _, name := range append([]string{"agent","sha256","signature"},names...) {
 		f, e := zw.Create(name)
 		if e != nil {
 			fail(w, 503, "bundle unavailable")

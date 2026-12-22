@@ -2,9 +2,9 @@
 import {computed} from 'vue'
 import Icon from './Icon.vue'
 import HistoryChart from './HistoryChart.vue'
-import {storageHealth} from './telemetry'
+import {storageHealth,agentVersionLabel,agentUpdateState} from './telemetry'
 
-type NodeRow = {id:string;name:string;address:string;board_model?:string;soc_model?:string;cpu_topology?:string;state:string;sample?:any;received?:number;alerts?:any[]}
+type NodeRow = {agent_release?:any;agent_checked_hash?:string;root_management_ready?:boolean;id:string;name:string;address:string;board_model?:string;soc_model?:string;cpu_topology?:string;state:string;sample?:any;received?:number;alerts?:any[]}
 const props = defineProps<{
   nodes: NodeRow[]
   history: any[]
@@ -39,6 +39,8 @@ const fleetRam = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.r
 const fleetRamUsed = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.ram_used||0),0))
 const fleetDisk = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.disk_total||0),0))
 const fleetDiskUsed = computed(()=>fresh.value.reduce((sum,node)=>sum+(node.sample?.disk_used||0),0))
+const fleetDiskAvailable = computed(()=>fresh.value.length&&fresh.value.every(n=>typeof n.sample?.disk_available==='number')?fresh.value.reduce((sum,n)=>sum+n.sample.disk_available,0):null)
+const physicalEMMC = computed(()=>fresh.value.length&&fresh.value.every(n=>typeof n.sample?.emmc_bytes==='number')?fresh.value.reduce((sum,n)=>sum+n.sample.emmc_bytes,0):null)
 const fleetRx = computed(()=>fresh.value.length&&fresh.value.every(node=>typeof node.sample?.rx==='number')?fresh.value.reduce((sum,node)=>sum+node.sample.rx,0):null)
 const fleetTx = computed(()=>fresh.value.length&&fresh.value.every(node=>typeof node.sample?.tx==='number')?fresh.value.reduce((sum,node)=>sum+node.sample.tx,0):null)
 const aggregate=(key:string)=>fresh.value.length&&fresh.value.every(n=>typeof n.sample?.[key]==='number')?fresh.value.reduce((v,n)=>v+n.sample[key],0):null
@@ -51,12 +53,15 @@ const fleetHealth = computed(()=>{
   return counts
 })
 const versions = computed(()=>[...new Set(fresh.value.map(node=>node.sample?.agent_version).filter((value:any)=>typeof value==='string'&&value.length))])
-const versionLabel = computed(()=>versions.value.length===1?versions.value[0]:versions.value.length?'Mixed versions':'Version not reported')
+const versionLabel = computed(()=>!fresh.value.length?'Not reported':versions.value.length===1&&fresh.value.every(n=>n.sample?.agent_version===versions.value[0])?versions.value[0]:versions.value.length?'Mixed versions':'Unversioned')
+const latestRelease = computed(()=>props.nodes.find(n=>n.agent_release?.ready)?.agent_release)
+const updatesReady = computed(()=>fresh.value.filter(n=>agentUpdateState(n).eligible).length)
+const updatesBlocked = computed(()=>fresh.value.filter(n=>agentUpdateState(n).text.startsWith('Blocked')).length)
 const lastUpdate = computed(()=>Math.max(0,...fresh.value.map(node=>node.sample?.at||0)))
 const nodeName = (id:string) => props.nodes.find(node=>node.id===id)?.name||id
 const agentState = (node:NodeRow) => node.state==='fresh'?'Reporting':node.state==='stale'?'Stale':'Offline'
 const activeAlertCount = computed(()=>activeAlerts.value.length)
-const pendingUpdateLabel = computed(()=> versions.value.length?'See agent management':'Version not reported')
+const pendingUpdateLabel = computed(()=>latestRelease.value?(updatesReady.value+' ready · '+updatesBlocked.value+' blocked'):'No release staged')
 </script>
 
 <template>
@@ -66,7 +71,7 @@ const pendingUpdateLabel = computed(()=> versions.value.length?'See agent manage
   <div class="overview-metrics">
    <div class="overview-metric"><div class="overview-label"><Icon name="system"/>CPU</div><div class="overview-value"><span>{{fleetCores}} cores</span> <b>{{num(fleetCpu,'%')}}</b></div><div class="meter"><i :style="{width:(fleetCpu??0)+'%'}"></i></div><small>Core-weighted utilization</small></div>
    <div class="overview-metric"><div class="overview-label"><Icon name="storage"/>Memory</div><div class="overview-value">{{bytes(fleetRam)}} <b>{{pct(fleetRamUsed,fleetRam)}}</b></div><div class="meter"><i :style="{width:(ratio(fleetRamUsed,fleetRam)??0)+'%'}"></i></div><small>{{bytes(fleetRamUsed)}} used · {{bytes(Math.max(0,fleetRam-fleetRamUsed))}} available</small></div>
-   <div class="overview-metric"><div class="overview-label"><Icon name="disk"/>Root storage</div><div class="overview-value">{{bytes(fleetDisk)}} <b>{{pct(fleetDiskUsed,fleetDisk)}}</b></div><div class="meter"><i :class="{warning:(ratio(fleetDiskUsed,fleetDisk)??0)>=85,hot:(ratio(fleetDiskUsed,fleetDisk)??0)>=95}" :style="{width:(ratio(fleetDiskUsed,fleetDisk)??0)+'%'}"></i></div><small>{{bytes(fleetDiskUsed)}} used · {{bytes(Math.max(0,fleetDisk-fleetDiskUsed))}} available</small></div>
+   <div class="overview-metric"><div class="overview-label"><Icon name="disk"/>Root storage</div><div class="overview-value">{{bytes(fleetDisk)}} <b>{{pct(fleetDiskUsed,fleetDisk)}}</b></div><div class="meter"><i :class="{warning:(ratio(fleetDiskUsed,fleetDisk)??0)>=85,hot:(ratio(fleetDiskUsed,fleetDisk)??0)>=95}" :style="{width:(ratio(fleetDiskUsed,fleetDisk)??0)+'%'}"></i></div><small>{{bytes(fleetDiskUsed)}} used · {{bytes(fleetDiskAvailable??Math.max(0,fleetDisk-fleetDiskUsed))}} {{fleetDiskAvailable===null?'free incl. reserved':'available'}}</small><small v-if="physicalEMMC!==null">Physical eMMC {{bytes(physicalEMMC)}}</small></div>
    <div class="overview-metric"><div class="overview-label"><Icon name="network"/>Network · aggregate</div><div class="overview-value"><span>{{fleetRx===null?'—':num(fleetRx/1e6,' Mb/s')}} ↓</span><b>{{fleetTx===null?'—':num(fleetTx/1e6,' Mb/s')}} ↑</b></div><small>RX / TX · non-loopback interfaces</small></div>
   </div>
   <div class="overview-metrics hardware-strip" aria-label="Live hardware telemetry">
@@ -87,7 +92,7 @@ const pendingUpdateLabel = computed(()=> versions.value.length?'See agent manage
      <td>{{num(node.sample?.temp,' °C')}}</td>
      <td>{{freq(node.sample?.cpu_freq_hz)}}</td>
      <td :title="wear(node.sample).details"><span class="state" :class="'text-'+wear(node.sample).tone"><span class="dot" :class="wear(node.sample).tone"></span>{{wear(node.sample).text}}</span></td>
-     <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':'warn'"></span>{{agentState(node)}}</span><small>{{node.sample?.agent_version||'Version not reported'}}</small></td>
+     <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':'warn'"></span>{{agentState(node)}}</span><small>{{agentVersionLabel(node)}} · {{agentUpdateState(node).text}}</small></td>
     </tr><tr v-if="!nodes.length"><td colspan="9" class="empty-cell">No registered nodes</td></tr></tbody>
    </table></div>
   </section>
@@ -96,7 +101,7 @@ const pendingUpdateLabel = computed(()=> versions.value.length?'See agent manage
    <div class="panel-head"><div><h2>Fleet health</h2></div><span class="quiet">{{fresh.length}} / {{nodes.length}} online</span></div>
    <div class="fleet-health-list">
     <div><span><Icon name="node"/>Nodes</span><strong>{{fresh.length}} / {{nodes.length}} online</strong></div>
-    <div><span><Icon name="agent"/>Agent build</span><strong>{{versionLabel}}</strong></div>
+    <div><span><Icon name="agent"/>Agent version</span><strong>{{versionLabel}}</strong></div><div><span><Icon name="agent"/>Latest release</span><strong>{{latestRelease?.version|| (latestRelease?.ready?'Unversioned release':'Not staged')}}</strong></div>
     <div><span><Icon name="refresh"/>Pending updates</span><strong>{{pendingUpdateLabel}}</strong></div>
     <div><span><Icon name="disk"/>eMMC wear health</span><strong><i class="text-good">{{fleetHealth.good}} normal</i> / <i class="text-warn">{{fleetHealth.warn}} warning</i> / <i class="text-bad">{{fleetHealth.bad}} critical</i> / <i class="text-muted">{{fleetHealth.muted}} unknown</i></strong></div>
    </div>

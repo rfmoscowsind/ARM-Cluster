@@ -294,11 +294,17 @@ func collect(node, instance string, seq uint64, prev counters) (protocol.Sample,
 	if syscall.Statfs("/", &fs) == nil {
 		s.DiskTotal = fs.Blocks * uint64(fs.Bsize)
 		s.DiskUsed = (fs.Blocks - fs.Bfree) * uint64(fs.Bsize)
+		available := fs.Bavail * uint64(fs.Bsize)
+		s.DiskAvailable = &available
 	}
 	paths, _ := filepath.Glob("/sys/block/mmcblk*/device")
 	for _, p := range paths {
 		if mmcName.MatchString(filepath.Base(filepath.Dir(p))) && read(filepath.Join(p, "type")) == "MMC" {
 			s.EMMC = read(filepath.Join(p, "name"))
+			if sectors, err := strconv.ParseUint(read(filepath.Join(filepath.Dir(p), "size")), 10, 64); err == nil && sectors > 0 && sectors <= 1<<43 {
+				capacity := sectors * 512
+				s.EMMCBytes = &capacity
+			}
 			s.Lifetime = read(filepath.Join(p, "life_time"))
 			s.PreEOL = read(filepath.Join(p, "pre_eol_info"))
 			break
@@ -314,6 +320,7 @@ func collect(node, instance string, seq uint64, prev counters) (protocol.Sample,
 }
 
 var agentVersion = "development"
+var agentCommit = ""
 
 func ownBuild() string {
 	f, err := os.Open("/proc/self/exe")
@@ -329,7 +336,12 @@ func ownBuild() string {
 }
 func main() {
 	path := flag.String("config", "/etc/madn-arm-agent/config.json", "config file")
+	version := flag.Bool("version", false, "print agent version and build identity")
 	flag.Parse()
+	if *version {
+		fmt.Printf("madn-arm-agent %s commit=%s sha256=%s\n", agentVersion, agentCommit, ownBuild())
+		return
+	}
 	var cfg config
 	if err := json.Unmarshal([]byte(read(*path)), &cfg); err != nil {
 		log.Fatal("invalid config")
@@ -370,6 +382,7 @@ func main() {
 		seq++
 		s, c := collect(cfg.Node, instance, seq, prev)
 		s.AgentVersion, s.AgentBuild, s.BootID = agentVersion, build, bootID
+		s.AgentCommit = agentCommit
 		prev = c
 		data, _ := json.Marshal(s)
 		req, err := http.NewRequest("POST", cfg.URL+"/api/v1/telemetry", bytes.NewReader(data))

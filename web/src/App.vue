@@ -7,7 +7,7 @@ import Icon from './Icon.vue'
 import HistoryChart from './HistoryChart.vue'
 import FleetDashboard from './FleetDashboard.vue'
 import FleetManagement from './FleetManagement.vue'
-import {storageHealth} from './telemetry'
+import {storageHealth,filesystemFree,agentVersionLabel} from './telemetry'
 
 const views=['Summary','Console','System','Network','Storage','Services','Agent','SSH Keys','Power Management','Tasks','Alerts']
 const datacenterViews=['Summary','Nodes','Agent Management','Provisioning','SSH Keys','Tasks','Alerts','Events']
@@ -345,7 +345,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
      <section class="panel">
       <div class="panel-head"><div><h2>Root filesystem</h2><small>Capacity and space utilization</small></div></div>
       <div class="storage-usage"><div><strong>{{pct(sample?.disk_used,sample?.disk_total)}}</strong><span>{{bytes(sample?.disk_used)}} used / {{bytes(sample?.disk_total)}} total</span></div><div class="meter large" v-if="ratio(sample?.disk_used,sample?.disk_total)!=null"><i :class="{hot:(ratio(sample?.disk_used,sample?.disk_total)??0)>=95,warning:(ratio(sample?.disk_used,sample?.disk_total)??0)>=85}" :style="{width:pct(sample?.disk_used,sample?.disk_total)}"></i></div></div>
-      <dl class="detail-list"><dt title="Filesystem capacity usage; this does not measure NAND flash wear.">Used / total</dt><dd>{{bytes(sample?.disk_used)}} / {{bytes(sample?.disk_total)}}</dd><dt>Available</dt><dd>{{bytes(Math.max(0,(sample?.disk_total||0)-(sample?.disk_used||0)))}}</dd></dl>
+      <dl class="detail-list"><dt title="Filesystem capacity usage; this does not measure NAND flash wear.">Used / total</dt><dd>{{bytes(sample?.disk_used)}} / {{bytes(sample?.disk_total)}}</dd><dt>{{filesystemFree(sample).label}}</dt><dd>{{bytes(filesystemFree(sample).value)}}</dd><dt>Physical eMMC</dt><dd>{{bytes(sample?.emmc_bytes)}}</dd></dl>
      </section>
      <section class="panel">
       <div class="panel-head"><div><h2>eMMC health</h2><small>Device-reported EXT_CSD endurance indicators</small></div><span class="state" :class="'text-'+wear(sample).tone"><span class="dot" :class="wear(sample).tone"></span>{{wear(sample).text}}</span></div>
@@ -364,7 +364,7 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
     </div>
     <section v-else-if="view==='Services'" class="panel"><div class="panel-head"><div><h2>Reported service state</h2><small>Read-only systemd snapshot · {{stamp(sample?.services_at)}}</small></div></div><p v-if="!sample?.services||!Object.keys(sample.services).length" class="empty-cell">Service data unavailable</p><div v-else class="tablewrap" tabindex="0" aria-label="Services table"><table><thead><tr><th>Unit</th><th>Last reported state</th></tr></thead><tbody><tr v-for="(status,name) in sample.services" :key="name"><td>{{name}}</td><td><span class="state"><span class="dot" :class="status==='active'?'good':status==='failed'?'bad':'muted'"></span>{{status}}</span></td></tr></tbody></table></div></section>
     <template v-else-if="view==='Agent'">
-     <section  class="panel"><div class="panel-head"><h2>Telemetry agent</h2><span class="state"><span class="dot" :class="stateClass(node.state)"></span>{{prettyState(node.state)}}</span></div><dl class="detail-list"><dt>Latest sample</dt><dd>{{stamp(sample?.at)}}</dd><dt>Sequence</dt><dd>{{sample?.seq||'—'}}</dd><dt>Agent version</dt><dd>{{sample?.agent_version||'Not reported by installed agent'}}</dd><dt>Transport</dt><dd>HTTPS push</dd><dt>Remote execution by telemetry agent</dt><dd>Disabled</dd><dt>Build SHA-256</dt><dd><code>{{sample?.agent_build||'Not reported'}}</code></dd></dl></section>
+     <section  class="panel"><div class="panel-head"><h2>Telemetry agent</h2><span class="state"><span class="dot" :class="stateClass(node.state)"></span>{{prettyState(node.state)}}</span></div><dl class="detail-list"><dt>Latest sample</dt><dd>{{stamp(sample?.at)}}</dd><dt>Sequence</dt><dd>{{sample?.seq||'—'}}</dd><dt>Agent version</dt><dd>{{agentVersionLabel(node)}}</dd><dt>Transport</dt><dd>HTTPS push</dd><dt>Remote execution by telemetry agent</dt><dd>Disabled</dd><dt>Source commit</dt><dd><code>{{sample?.agent_commit||'Not reported'}}</code></dd><dt>Build SHA-256</dt><dd><code>{{sample?.agent_build||node?.agent_checked_hash||'Not reported'}}</code><small v-if="!sample?.agent_build&&node?.agent_checked_hash">Last root check</small></dd><dt>Latest release</dt><dd>{{node?.agent_release?.version||'Not staged'}}</dd></dl></section>
      <FleetManagement :mode="view" :nodes="nodes" :role="role" :selected="selected" :api="api" @refresh="refresh"/>
     </template>
     <FleetManagement v-else-if="['SSH Keys','Power Management','Tasks'].includes(view)" :mode="view" :nodes="nodes" :role="role" :selected="selected" :intent="fleetIntent" :api="api" @refresh="refresh"/>

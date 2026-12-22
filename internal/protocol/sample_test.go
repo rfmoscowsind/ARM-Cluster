@@ -38,3 +38,16 @@ func TestValidate(t *testing.T) {
 		t.Fatal("accepted cooling state above max")
 	}
 }
+
+func TestOptionalVersionAndCapacity(t *testing.T) {
+ now:=time.Now()
+ avail,physical:=uint64(300),uint64(2048)
+ s:=Sample{Node:"node-a",Instance:"0123456789abcdef0123456789abcdef",Seq:1,At:now.UnixMilli(),Cores:4,RAMTotal:1024,DiskTotal:1000,DiskUsed:600,DiskAvailable:&avail,EMMCBytes:&physical,AgentVersion:"0.2.1",AgentCommit:"0123456789abcdef0123456789abcdef01234567"}
+ if err:=s.Validate(now);err!=nil{t.Fatal(err)}
+ avail=401
+ if s.Validate(now)==nil{t.Fatal("accepted free space beyond unallocated blocks")}
+ avail=0
+ if err:=s.Validate(now);err!=nil{t.Fatal("zero available is valid",err)}
+ s.AgentCommit="not-a-commit"
+ if s.Validate(now)==nil{t.Fatal("invalid commit")}
+}

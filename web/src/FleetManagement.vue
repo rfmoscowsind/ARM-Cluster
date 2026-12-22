@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
+import {agentVersionLabel,agentUpdateState} from './telemetry'
 
 const props=defineProps<{mode:string;nodes:any[];role:string;selected?:string;intent?:string;api:(path:string,body?:any)=>Promise<any>}>()
 const emit=defineEmits<{refresh:[];navigate:[view:string]}>()
@@ -68,7 +69,7 @@ onMounted(()=>{if(props.intent&&props.selected)begin(props.selected,props.intent
 onUnmounted(()=>{disposed=true;if(timer)clearInterval(timer);clearForm();enrollment.value=null})
 const visibleNodes=computed(()=>props.selected?props.nodes.filter(n=>n.id===props.selected):props.nodes)
 const tasks=computed(()=>props.selected?(data.value?.tasks||[]).filter((t:any)=>t.node===props.selected):data.value?.tasks||[])
-const updateReady=(n:any)=>ready(n.id)&&n.state==='fresh'&&data.value?.release?.ready
+const updateReady=(n:any)=>ready(n.id)&&agentUpdateState(n).eligible&&data.value?.release?.ready
 </script>
 
 <template>
@@ -79,9 +80,9 @@ const updateReady=(n:any)=>ready(n.id)&&n.state==='fresh'&&data.value?.release?.
   <div v-if="!data.enabled" class="notice">Fleet operations are disabled by the hub operator.</div>
   <section v-if="mode==='Agent Management'||mode==='Agent'" class="panel">
    <div class="panel-head"><h2>Agent management</h2><span class="quiet">{{data.release?.ready?'Signed release staged':'No signed release'}}</span></div>
-   <div class="fleet-release-strip"><span>Approved build <code>{{hash(data.release?.hash)}}</code></span><span>Canary: {{data.canary_passed?'Verified':'Required'}}</span><span>Rollout: one node at a time</span></div>
-   <div class="tablewrap"><table><thead><tr><th>Node</th><th>Telemetry</th><th>Version</th><th>Installed hash</th><th>Root access</th><th>Actions</th></tr></thead><tbody>
-    <tr v-for="n in visibleNodes" :key="n.id"><td>{{n.name}}</td><td>{{n.state}}</td><td>{{n.sample?.agent_version||'Not reported'}}</td><td><code>{{hash(n.sample?.agent_build||keyFor(n.id)?.agent_hash)}}</code></td><td>{{keyFor(n.id)?.status||'Not configured'}}</td><td class="fleet-action-cell"><button :disabled="!updateReady(n)" @click="begin(n.id,'agent-update')">Update</button><button :disabled="!ready(n.id)||n.state!=='fresh'" @click="begin(n.id,'restart-agent')">Restart</button><button :disabled="!ready(n.id)||n.state!=='fresh'" @click="begin(n.id,'agent-rollback')">Rollback</button></td></tr>
+   <div class="fleet-release-strip"><span>Latest release <strong>{{data.release?.version||(data.release?.ready?'Unversioned':'—')}}</strong> · <code :title="data.release?.hash">{{hash(data.release?.hash)}}</code></span><span>Canary: {{data.canary_passed?'Verified':'Required'}}</span><span>Rollout: one node at a time</span></div>
+   <div class="tablewrap"><table><thead><tr><th>Node</th><th>Telemetry</th><th>Installed version</th><th>Build SHA</th><th>Update status</th><th>Root access</th><th>Actions</th></tr></thead><tbody>
+    <tr v-for="n in visibleNodes" :key="n.id"><td>{{n.name}}</td><td>{{n.state}}</td><td>{{agentVersionLabel(n)}}<small v-if="n.sample?.agent_commit">{{n.sample.agent_commit.slice(0,7)}}</small></td><td><code :title="n.sample?.agent_build||n.agent_checked_hash">{{hash(n.sample?.agent_build||n.agent_checked_hash)}}</code><small v-if="!n.sample?.agent_build&&n.agent_checked_hash">Last root check</small></td><td :class="'text-'+agentUpdateState(n).tone">{{agentUpdateState(n).text}}</td><td>{{keyFor(n.id)?.status||'Not configured'}}</td><td class="fleet-action-cell"><button :disabled="!updateReady(n)" @click="begin(n.id,'agent-update')">Update</button><button :disabled="!ready(n.id)||n.state!=='fresh'" @click="begin(n.id,'restart-agent')">Restart</button><button :disabled="!ready(n.id)||n.state!=='fresh'" @click="begin(n.id,'agent-rollback')">Rollback</button></td></tr>
    </tbody></table></div>
    <p class="compact-history-note">Update requires a verified root key, healthy reported eMMC and a signed ARM64 release. No simultaneous fleet-wide restarts. First update must be a canary.</p>
   </section>

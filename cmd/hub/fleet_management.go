@@ -340,6 +340,8 @@ func (h *Hub) setKeyState(n Node, status, hash string) {
 }
 
 type fleetRelease struct {
+	Version string `json:"version,omitempty"`
+	Commit string `json:"commit,omitempty"`
 	Hash  string `json:"hash"`
 	Ready bool   `json:"ready"`
 }
@@ -391,6 +393,21 @@ func (h *Hub) releaseArtifact() (fleetRelease, []byte, []byte, error) {
 		return rel, nil, nil, errors.New("artifact digest or architecture mismatch")
 	}
 	rel = fleetRelease{Hash: hash, Ready: true}
+	// The existing binary signature remains compatible with installed helpers.
+	// Optional signed metadata binds SemVer and source commit to this artifact.
+	metaPath := filepath.Join(dir,"release.json")
+	metaSigPath := filepath.Join(dir,"release.json.sig")
+	_, metaErr := os.Lstat(metaPath)
+	_, sigErr := os.Lstat(metaSigPath)
+	if !os.IsNotExist(metaErr) || !os.IsNotExist(sigErr) {
+		meta, e := readBounded(metaPath,4096); if e!=nil{return fleetRelease{},nil,nil,errors.New("release metadata missing")}
+		metaSig,e:=readBounded(metaSigPath,4096);if e!=nil{return fleetRelease{},nil,nil,errors.New("release metadata signature missing")}
+		versionSum:=sha256.Sum256(meta)
+		if e=rsa.VerifyPKCS1v15(rsaKey,crypto.SHA256,versionSum[:],metaSig);e!=nil{return fleetRelease{},nil,nil,errors.New("release metadata signature invalid")}
+		var info struct { Version string `json:"version"`; Commit string `json:"commit"`; SHA256 string `json:"sha256"` }
+		if json.Unmarshal(meta,&info)!=nil || !protocol.ReleaseVersion.MatchString(info.Version) || len(info.Version)>32 || !protocol.SourceCommit.MatchString(info.Commit) || info.SHA256!=hash{return fleetRelease{},nil,nil,errors.New("release metadata identity mismatch")}
+		rel.Version,rel.Commit=info.Version,info.Commit
+	}
 	return rel, binary, sig, nil
 }
 func (h *Hub) releaseSummary() fleetRelease {

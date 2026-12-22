@@ -78,3 +78,25 @@ export function storageHealth(sample: any): StorageHealth {
 
   return { text, tone, aRaw, bRaw, aLabel, bLabel, preRaw, preLabel, details }
 }
+
+export function agentVersionLabel(node: any): string {
+  return node?.sample?.agent_version || (node?.sample ? 'Unversioned' : 'Not reported')
+}
+export function agentUpdateState(node: any): {text:string; tone:HealthTone; eligible:boolean} {
+  const release=node?.agent_release
+  const sample=node?.sample
+  const actual=sample?.agent_build
+  if(node?.state!=='fresh') return {text:'Offline / stale',tone:'muted',eligible:false}
+  if(!release?.ready) return {text:'No release',tone:'muted',eligible:false}
+  if(actual===release.hash && (!release.version || sample.agent_version===release.version))return {text:'Up to date',tone:'good',eligible:false}
+  if(actual===release.hash)return {text:'Version mismatch',tone:'warn',eligible:false}
+  if(!node.root_management_ready)return {text:'Root key required',tone:'warn',eligible:false}
+  const life=typeof sample?.lifetime==='string'?sample.lifetime.trim().split(/\s+/).map(extCsdCode):[]
+  if(sample?.arch!=='arm64'||sample?.pre_eol!=='0x01'||life.length!==2||life.some((v:any)=>v===null||v<1||v>9))return {text:'Blocked · eMMC / architecture',tone:'warn',eligible:false}
+  return {text:actual||node.agent_checked_hash?'Update available':'Version unknown · update available',tone:'warn',eligible:true}
+}
+export function filesystemFree(sample:any):{value:number|null; label:string}{
+  if(typeof sample?.disk_available==='number')return {value:sample.disk_available,label:'Available'}
+  if(typeof sample?.disk_total==='number'&&sample.disk_total>0&&typeof sample?.disk_used==='number')return {value:Math.max(0,sample.disk_total-sample.disk_used),label:'Free incl. reserved'}
+  return {value:null,label:'Free'}
+}
