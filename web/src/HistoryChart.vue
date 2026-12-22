@@ -22,6 +22,7 @@ const props = defineProps<{
   start: number
   end: number
   step: number
+  compact?: boolean
   network?: boolean
   mode?: 'resource' | 'network' | 'temperature' | 'hardware'
   nodes?: NodeRef[]
@@ -73,9 +74,11 @@ const left = computed(() => 46)
 const right = computed(() => width.value - (mode.value === 'hardware' ? 54 : 14))
 const plotWidth = computed(() => right.value - left.value)
 const ticks = computed(() => width.value < 480 ? 3 : 5)
-const plotTop = 28
-const plotBottom = 208
-const plotHeight = plotBottom - plotTop
+const plotTop = computed(() => props.compact ? 18 : 28)
+const plotBottom = computed(() => props.compact ? 130 : 208)
+const plotHeight = computed(() => plotBottom.value - plotTop.value)
+const chartHeight = computed(() => props.compact ? 164 : 248)
+const timeY = computed(() => props.compact ? 152 : 232)
 
 function rawValue(point: Point, key: string): number | null {
   let value: number | null | undefined
@@ -119,7 +122,7 @@ const x = (at: number) => left.value + Math.max(0, Math.min(1, (at - props.start
 const y = (value: number, axis: 'left' | 'right' = 'left') => {
   const min = axis === 'left' ? scale.value.leftMin : scale.value.rightMin
   const max = axis === 'left' ? scale.value.leftMax : scale.value.rightMax
-  return plotBottom - Math.max(0, Math.min(1, (value - min) / Math.max(0.000001, max - min))) * plotHeight
+  return plotBottom.value - Math.max(0, Math.min(1, (value - min) / Math.max(0.000001, max - min))) * plotHeight.value
 }
 function shape(item: Series) {
   let path = '', previous = 0, pen = false
@@ -192,7 +195,7 @@ function axisLabel(value: number, axis: 'left' | 'right') {
  </div>
  <div v-if="!hasData" class="chart-empty" role="status">{{loading ? 'Loading history…' : 'No measurements in this time range'}}</div>
  <template v-else>
-  <svg ref="svgEl" class="chart" :viewBox="'0 0 '+width+' 248'" role="img" :aria-label="chartLabel" @pointermove="hover" @pointerleave="hovered=null">
+  <svg ref="svgEl" class="chart" :viewBox="'0 0 '+width+' '+chartHeight" role="img" :aria-label="chartLabel" @pointermove="hover" @pointerleave="hovered=null">
    <g v-for="i in 5" :key="'left-'+i">
     <line :x1="left" :x2="right" :y1="plotTop+(i-1)*plotHeight/4" :y2="plotTop+(i-1)*plotHeight/4" class="chart-grid"/>
     <text :x="left-8" :y="plotTop+4+(i-1)*plotHeight/4" text-anchor="end">{{axisLabel(scale.leftMax-(i-1)*(scale.leftMax-scale.leftMin)/4,'left')}}</text>
@@ -201,15 +204,15 @@ function axisLabel(value: number, axis: 'left' | 'right') {
     <text v-for="i in 5" :key="'right-'+i" :x="right+8" :y="plotTop+4+(i-1)*plotHeight/4" text-anchor="start">{{axisLabel(scale.rightMax-(i-1)*(scale.rightMax-scale.rightMin)/4,'right')}}</text>
    </g>
    <g v-for="i in ticks" :key="'time-'+i">
-    <line :x1="left+(i-1)*plotWidth/(ticks-1)" :x2="left+(i-1)*plotWidth/(ticks-1)" y1="28" y2="208" class="chart-grid vertical"/>
-    <text :x="left+(i-1)*plotWidth/(ticks-1)" y="232" :text-anchor="i===1?'start':i===ticks?'end':'middle'">{{timeLabel(start+(i-1)*(end-start)/(ticks-1))}}</text>
+    <line :x1="left+(i-1)*plotWidth/(ticks-1)" :x2="left+(i-1)*plotWidth/(ticks-1)" :y1="plotTop" :y2="plotBottom" class="chart-grid vertical"/>
+    <text :x="left+(i-1)*plotWidth/(ticks-1)" :y="timeY" :text-anchor="i===1?'start':i===ticks?'end':'middle'">{{timeLabel(start+(i-1)*(end-start)/(ticks-1))}}</text>
    </g>
    <g v-for="plot in plots" :key="plot.key">
     <path :d="plot.path" :stroke="plot.color" fill="none" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linecap="round"/>
     <circle v-for="(dot,index) in plot.dots.filter(item=>item.isolated)" :key="index" :cx="dot.x" :cy="dot.y" r="2.5" :fill="plot.color"/>
    </g>
    <g v-if="active">
-    <line :x1="x(active.at)" :x2="x(active.at)" y1="28" y2="208" stroke="var(--chart-crosshair)" stroke-dasharray="3 4"/>
+    <line :x1="x(active.at)" :x2="x(active.at)" :y1="plotTop" :y2="plotBottom" stroke="var(--chart-crosshair)" stroke-dasharray="3 4"/>
     <template v-for="item in series" :key="item.key">
      <circle v-if="converted(active,item)!==null" :cx="x(active.at)" :cy="y(converted(active,item)!,item.axis)" r="3" :fill="item.color" stroke="#fff" stroke-width="1.5"/>
     </template>
@@ -223,6 +226,6 @@ function axisLabel(value: number, axis: 'left' | 'right') {
   </div>
   <p v-if="points.length<2" class="chart-status">Only one bucket is available. Trend lines will build as additional samples arrive.</p>
  </template>
- <p class="chart-caption">Missing measurements remain as gaps; no synthetic values or interpolation. {{step>=60000?'Bucket averages':(step/1000)+'-second buckets'}}</p>
+ <p v-if="!compact" class="chart-caption">Missing measurements remain as gaps; no synthetic values or interpolation. {{step>=60000?'Bucket averages':(step/1000)+'-second buckets'}}</p>
 </div>
 </template>
