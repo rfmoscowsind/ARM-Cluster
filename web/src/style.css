@@ -423,3 +423,10 @@ dt:last-of-type,dd:last-child{border-bottom:0}
 .hardware-cell{min-width:190px;white-space:normal}
 .hardware-cell strong{display:block;font-size:11px;font-weight:600}
 .hardware-cell small{display:block;font-size:10px;color:var(--muted);line-height:1.35}
+
+/* Keep hardware and version inventory compact without hiding reported details. */
+.compact-fleet .fleet-table .node-link{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.compact-fleet .fleet-table .node-hardware{padding-left:0;max-width:230px;font-size:10px;line-height:13px}
+.compact-fleet .fleet-table .node-address{padding-left:0;white-space:nowrap;line-height:13px}
+.compact-fleet .fleet-table td:last-child small{white-space:nowrap}
+.fleet-release-caption{display:block;font-size:10px;line-height:14px;color:var(--muted);font-weight:400}

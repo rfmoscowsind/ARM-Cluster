@@ -85,14 +85,14 @@ const pendingUpdateLabel = computed(()=>latestRelease.value?(updatesReady.value+
    <div class="panel-head"><div><h2>Node inventory</h2></div><span class="quiet">{{nodes.length}} registered</span></div>
    <div class="tablewrap"><table class="fleet-table"><thead><tr><th>Node</th><th>Status</th><th>CPU</th><th>RAM</th><th title="Root filesystem capacity; separate from eMMC flash endurance.">Storage</th><th title="CPU/SoC thermal sensor, not ambient temperature.">Temperature</th><th title="Current CPU cpufreq policy frequency.">Frequency</th><th title="eMMC EXT_CSD endurance estimate and reserved-block status.">eMMC wear</th><th>Agent</th></tr></thead>
     <tbody><tr v-for="node in nodes" :key="node.id">
-     <td><button class="link node-link" @click="emit('select',node.id)"><Icon name="node"/>{{node.name}}</button><small class="node-hardware" :title="[node.board_model,node.soc_model,node.cpu_topology].filter(Boolean).join(' · ')">{{node.soc_model||'SoC not recorded'}} · {{node.cpu_topology||'CPU topology not recorded'}}</small><small class="node-address">{{node.board_model||'Board not recorded'}} · {{node.address}}</small></td>
+     <td><button class="link node-link" @click="emit('select',node.id)"><Icon name="node"/>{{node.name}}</button><small v-if="node.soc_model||node.cpu_topology" class="node-hardware" :title="[node.board_model,node.soc_model,node.cpu_topology].filter(Boolean).join(' · ')">{{[node.soc_model,node.cpu_topology].filter(Boolean).join(' · ')}}</small><small class="node-address" :title="[node.board_model,node.address].filter(Boolean).join(' · ')">{{node.address}}</small></td>
      <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':node.state==='stale'?'warn':node.state==='offline telemetry'?'bad':'muted'"></span>{{node.state==='fresh'?'Online':node.state==='stale'?'Stale':node.state==='never seen'?'Never seen':'Offline'}}</span></td>
      <td>{{num(node.sample?.cpu,'%')}}</td>
      <td>{{pct(node.sample?.ram_used,node.sample?.ram_total)}}</td><td>{{pct(node.sample?.disk_used,node.sample?.disk_total)}}</td>
      <td>{{num(node.sample?.temp,' °C')}}</td>
      <td>{{freq(node.sample?.cpu_freq_hz)}}</td>
      <td :title="wear(node.sample).details"><span class="state" :class="'text-'+wear(node.sample).tone"><span class="dot" :class="wear(node.sample).tone"></span>{{wear(node.sample).text}}</span></td>
-     <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':'warn'"></span>{{agentState(node)}}</span><small>{{agentVersionLabel(node)}} · {{agentUpdateState(node).text}}</small></td>
+     <td><span class="state"><span class="dot" :class="node.state==='fresh'?'good':'warn'"></span>{{agentState(node)}}</span><small :title="agentUpdateState(node).text">{{agentVersionLabel(node)}}</small></td>
     </tr><tr v-if="!nodes.length"><td colspan="9" class="empty-cell">No registered nodes</td></tr></tbody>
    </table></div>
   </section>
@@ -101,7 +101,7 @@ const pendingUpdateLabel = computed(()=>latestRelease.value?(updatesReady.value+
    <div class="panel-head"><div><h2>Fleet health</h2></div><span class="quiet">{{fresh.length}} / {{nodes.length}} online</span></div>
    <div class="fleet-health-list">
     <div><span><Icon name="node"/>Nodes</span><strong>{{fresh.length}} / {{nodes.length}} online</strong></div>
-    <div><span><Icon name="agent"/>Agent version</span><strong>{{versionLabel}}</strong></div><div><span><Icon name="agent"/>Latest release</span><strong>{{latestRelease?.version|| (latestRelease?.ready?'Unversioned release':'Not staged')}}</strong></div>
+    <div><span><Icon name="agent"/>Agent version</span><strong :title="'Latest release: '+(latestRelease?.version||'Not staged')">{{versionLabel}}<small class="fleet-release-caption">Latest: {{latestRelease?.version||(latestRelease?.ready?'Unversioned':'Not staged')}}</small></strong></div>
     <div><span><Icon name="refresh"/>Pending updates</span><strong>{{pendingUpdateLabel}}</strong></div>
     <div><span><Icon name="disk"/>eMMC wear health</span><strong><i class="text-good">{{fleetHealth.good}} normal</i> / <i class="text-warn">{{fleetHealth.warn}} warning</i> / <i class="text-bad">{{fleetHealth.bad}} critical</i> / <i class="text-muted">{{fleetHealth.muted}} unknown</i></strong></div>
    </div>
