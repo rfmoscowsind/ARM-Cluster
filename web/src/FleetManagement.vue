@@ -15,7 +15,7 @@ const running=computed(()=>data.value?.tasks?.some((t:any)=>t.status==='running'
 const target=computed(()=>operation.value==='reserve'?newID.value:nodeID.value)
 const isPower=computed(()=>['shutdown','reboot'].includes(operation.value))
 const isEnrollment=computed(()=>['reserve','cancel'].includes(operation.value))
-const actions:Record<string,string>={'prepare-key':'Prepare root key','verify-key':'Verify root connection','reboot':'Reboot node','shutdown':'Shutdown node','restart-agent':'Restart agent','agent-update':'Update agent','agent-rollback':'Rollback agent','reserve':'Reserve new unit','cancel':'Cancel enrollment'}
+const actions:Record<string,string>={'add-key':'Add root key','prepare-key':'Prepare root key','verify-key':'Verify root connection','reboot':'Reboot node','shutdown':'Shutdown node','restart-agent':'Restart agent','agent-update':'Update agent','agent-rollback':'Rollback agent','reserve':'Reserve new unit','cancel':'Cancel enrollment'}
 const time=(v:number)=>v?new Date(v).toLocaleString():'—'
 const hash=(v:string)=>v?v.slice(0,12)+'…':'Not reported'
 function keyFor(id:string){return keys.value.find((k:any)=>k.node===id)}
@@ -28,7 +28,7 @@ async function load(){
 }
 function clearForm(){password.value='';otp.value='';confirmation.value='';hostPin.value='';operation.value=''}
 function begin(id:string,op:string){
- clearForm();nodeID.value=id;operation.value=op;canary.value=!data.value?.canary_passed;hostPin.value=keyFor(id)?.host_pin||'';error.value=''
+ clearForm();nodeID.value=id;operation.value=op;canary.value=!data.value?.canary_passed;hostPin.value=keyFor(id)?.host_pin||'';if(op==='add-key')confirmation.value=id;error.value=''
 }
 function ready(id:string){return admin.value&&data.value?.enabled&&keyFor(id)?.status==='verified'&&!running.value}
 function requestID(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('')}
@@ -43,8 +43,8 @@ async function submit(){
    enrollment.value=await props.api('fleet/enrollment',{...auth,op,id,name:newName.value,address:newAddress.value})
   }else if(op==='cancel'){
    await props.api('fleet/enrollment',{...auth,op,id})
-  }else if(op==='prepare-key'){
-   await props.api('fleet/key',{...auth,id,host_pin:hostPin.value})
+  }else if(op==='prepare-key'||op==='add-key'){
+   await props.api('fleet/key',{...auth,id,host_pin:hostPin.value,add:op==='add-key'})
   }else{
    const body:any={...auth,id,action:op,request_id:requestID()}
    if(op==='agent-update'){body.release_hash=data.value?.release?.hash;body.canary=canary.value}
@@ -110,14 +110,12 @@ const updateReady=(n:any)=>ready(n.id)&&n.state==='fresh'&&data.value?.release?.
    </tbody></table></div>
   </section>
   <section v-if="mode==='SSH Keys'" class="panel">
-   <div class="panel-head"><h2>Root SSH key management</h2><span class="quiet">Dedicated management identity</span></div>
-   <div class="tablewrap"><table><thead><tr><th>Node</th><th>Root access</th><th>Key fingerprint</th><th>Verified at</th><th>Action</th></tr></thead><tbody>
-    <tr v-for="n in visibleNodes" :key="n.id"><td>{{n.name}}</td><td>{{keyFor(n.id)?.status||'Not configured'}}</td><td><code>{{keyFor(n.id)?.fingerprint||'—'}}</code></td><td>{{time(keyFor(n.id)?.checked)}}</td><td class="fleet-action-cell"><button :disabled="!admin||!data.enabled||!!keyFor(n.id)?.fingerprint" @click="begin(n.id,'prepare-key')">Prepare key</button><button :disabled="!admin||!data.enabled||!keyFor(n.id)?.fingerprint||running" @click="begin(n.id,'verify-key')">Verify root</button></td></tr>
+   <div class="panel-head"><h2>Root SSH keys</h2><span class="quiet">{{keys.filter((k:any)=>k.status==='verified').length}} / {{nodes.length}} verified</span></div>
+   <div class="tablewrap"><table><thead><tr><th>Node</th><th>Root access</th><th>Fingerprint</th><th>Last check</th><th>Action</th></tr></thead><tbody>
+    <tr v-for="n in visibleNodes" :key="n.id"><td>{{n.name}}</td><td><span class="state" :class="keyFor(n.id)?.status==='verified'?'text-good':keyFor(n.id)?.status==='verification failed'?'text-warn':''"><span class="dot" :class="keyFor(n.id)?.status==='verified'?'good':keyFor(n.id)?.status==='verification failed'?'warn':'muted'"></span>{{keyFor(n.id)?.status==='verified'?'Ready':keyFor(n.id)?.status||'Not configured'}}</span></td><td><code>{{keyFor(n.id)?.fingerprint||'—'}}</code></td><td>{{time(keyFor(n.id)?.checked)}}</td><td class="fleet-action-cell"><button :disabled="!admin||!data.enabled||!!running||busy" @click="begin(n.id,'add-key')">{{keyFor(n.id)?.status==='verified'?'Verify key':'Add key'}}</button></td></tr>
    </tbody></table></div>
-   <div v-for="n in visibleNodes.filter(n=>keyFor(n.id)?.public_key)" :key="n.id" class="fleet-bootstrap">
-    <strong>{{n.name}} · public key enrollment</strong><p>Install the root-owned helper from the reviewed bundle at /usr/local/sbin/madn-arm-rootctl and the release public key at /etc/madn-arm-management/release.pub. From an already authorized root session, append this restricted public key to the existing authorized_keys file, then verify root. Do not replace existing keys or weaken SSH policy.</p><pre>{{keyFor(n.id).public_key}}</pre><small>Host pin: {{keyFor(n.id).host_pin}}</small>
-   </div>
-   <p class="compact-history-note">Private keys stay on the server. Console credentials are separate. No automatic key installation, rotation or SSH policy change.</p>
+   <p class="compact-history-note">Add key prepares and verifies a dedicated management identity. An operator-approved root bootstrap identity is required for first installation; existing recovery keys remain untouched.</p>
+   <details v-if="admin&&visibleNodes.some(n=>keyFor(n.id)?.status!=='verified'&&keyFor(n.id)?.public_key)" class="fleet-bootstrap"><summary>Advanced · manual enrollment fallback</summary><div v-for="n in visibleNodes.filter(n=>keyFor(n.id)?.status!=='verified'&&keyFor(n.id)?.public_key)" :key="n.id"><strong>{{n.name}}</strong><pre>{{keyFor(n.id).public_key}}</pre><small>Host pin: {{keyFor(n.id).host_pin}}</small><p>Use only an authorized root session and the reviewed helper and release public key from the provisioning bundle.</p></div></details>
   </section>
   <section v-if="mode==='Power Management'" class="panel">
    <div class="panel-head"><h2>Power management</h2><span class="quiet">Physical node</span></div>
@@ -128,10 +126,10 @@ const updateReady=(n:any)=>ready(n.id)&&n.state==='fresh'&&data.value?.release?.
    <div class="panel-head"><h2>{{actions[operation]||operation}}</h2><button :disabled="busy" @click="clearForm">Cancel</button></div>
    <form class="fleet-confirm-form" @submit.prevent="submit">
     <p v-if="isPower" class="notice">This interrupts services on the selected physical node. Verify dependencies, backup and a recovery path before confirming. Shutdown may require manual power-on.</p>
-    <p v-if="operation==='prepare-key'" class="quiet">Prepare a dedicated restricted root key, not a root login or device change. Verify the host fingerprint independently.</p>
-    <label v-if="operation==='prepare-key'">Verified SSH host fingerprint<input v-model="hostPin" placeholder="SHA256:…" required/></label>
+    <p v-if="operation==='add-key'" class="quiet">Add or verify the restricted management key on {{target}}. Existing recovery keys are preserved. No reboot or agent restart.</p>
+    <label v-if="operation==='add-key'&&!keyFor(target)?.host_pin">Verified SSH host fingerprint<input v-model="hostPin" placeholder="SHA256:…" required/></label>
     <label v-if="operation==='agent-update'" class="fleet-inline-check"><input v-model="canary" type="checkbox" :disabled="!data.canary_passed"/> Canary update (one node)</label>
-    <label>Type node ID to confirm: <strong>{{target}}</strong><input v-model="confirmation" autocomplete="off" required/></label>
+    <label v-if="operation!=='add-key'">Type node ID to confirm: <strong>{{target}}</strong><input v-model="confirmation" autocomplete="off" required/></label>
     <label>Admin password<input v-model="password" type="password" autocomplete="current-password" required/></label>
     <label v-if="data.mfa_required">Authenticator code<input v-model="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required/></label>
     <button class="primary" type="submit" :disabled="!formReady||(!isEnrollment&&operation!=='prepare-key'&&running)">{{busy?'Submitting…':'Confirm '+(actions[operation]||operation)}}</button>

@@ -36,6 +36,7 @@ type fleetKeyInfo struct {
 	Status      string `json:"status"`
 	Checked     int64  `json:"checked"`
 	AgentHash   string `json:"agent_hash"`
+	BootstrapAvailable bool `json:"bootstrap_available"`
 }
 
 func (h *Hub) keyInfo(id string) (fleetKeyInfo, error) {
@@ -83,104 +84,93 @@ func validHostPin(s string) bool {
 	b, e := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(s, "SHA256:"))
 	return e == nil && len(b) == 32
 }
-func (h *Hub) fleetKey(w http.ResponseWriter, r *http.Request) {
-	var b struct {
-		fleetAuthRequest
-		ID      string `json:"id"`
-		HostPin string `json:"host_pin,omitempty"`
-	}
-	if decode(w, r, &b) != nil || !protocol.ID.MatchString(b.ID) {
-		fail(w, 400, "invalid key request")
-		return
-	}
-	if !h.fleetAuthorize(w, r, b.fleetAuthRequest, b.ID) {
-		return
-	}
-	n, ok := h.registeredNode(b.ID)
-	if !ok {
-		fail(w, 404, "registered node required")
-		return
-	}
-	h.fleetMu.Lock()
-	defer h.fleetMu.Unlock()
-	if k, e := h.keyInfo(n.ID); e == nil {
-		j(w, 200, k)
-		return
-	} else if e != sql.ErrNoRows {
-		fail(w, 503, "key storage unavailable")
-		return
-	}
-	pin := n.RootSSHFingerprint
-	if pin == "" {
-		pin = n.SSHFingerprint
-	}
-	if pin != "" && b.HostPin != "" && pin != b.HostPin {
-		fail(w, 409, "host pin differs from operator inventory")
-		return
-	}
-	if pin == "" {
-		pin = b.HostPin
-	}
-	if !validHostPin(pin) {
-		fail(w, 400, "verified SSH host SHA256 fingerprint required")
-		return
-	}
-	path := h.managementKeyPath(n)
-	if n.RootSSHKey == "" {
-		// Separate per-node credential. Never alter the ordinary console key.
-		if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-			fail(w, 503, "key directory unavailable")
-			return
-		}
-		_, priv, e := ed25519.GenerateKey(rand.Reader)
-		if e != nil {
-			fail(w, 503, "key generation failed")
-			return
-		}
-		block, e := ssh.MarshalPrivateKey(priv, "madn-arm-management-"+n.ID)
-		if e != nil {
-			fail(w, 503, "key generation failed")
-			return
-		}
-		file, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e != nil {
-			fail(w, 409, "key file already exists; operator reconciliation required")
-			return
-		}
-		_, we := file.Write(pem.EncodeToMemory(block))
-		se := file.Sync()
-		ce := file.Close()
-		if we != nil || se != nil || ce != nil {
-			_ = os.Remove(path)
-			fail(w, 503, "key storage failed")
-			return
-		}
-	}
-	signer, e := readManagementSigner(path)
-	if e != nil {
-		if n.RootSSHKey == "" {
-			_ = os.Remove(path)
-		}
-		fail(w, 409, "operator root key not readable")
-		return
-	}
-	pub := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
-	// The root helper is a forced command, installed explicitly by the owner.
-	u, _ := url.Parse(h.cfg.Origin)
-	line := "restrict,command=\"/usr/local/sbin/madn-arm-rootctl\" " + pub + " madn-arm-" + n.ID
-	if u != nil && net.ParseIP(u.Hostname()) != nil {
-		line = "from=\"" + u.Hostname() + "\"," + line
-	}
-	k := fleetKeyInfo{Node: n.ID, HostPin: pin, PublicKey: line, Fingerprint: ssh.FingerprintSHA256(signer.PublicKey()), Status: "pending"}
-	if _, e = h.db.Exec("INSERT INTO fleet_keys(node,host_pin,public_key,fingerprint,status) VALUES(?,?,?,?,?)", k.Node, k.HostPin, k.PublicKey, k.Fingerprint, k.Status); e != nil {
-		if n.RootSSHKey == "" {
-			_ = os.Remove(path)
-		}
-		fail(w, 503, "key record failed")
-		return
-	}
-	h.event("admin", "management public key prepared", n.ID)
-	j(w, 201, k)
+func (h *Hub) prepareFleetKey(n Node, requestedPin string) (fleetKeyInfo, error) {
+ var zero fleetKeyInfo
+ pin:=n.RootSSHFingerprint
+ if pin==""{pin=n.SSHFingerprint}
+ if pin!=""&&requestedPin!=""&&pin!=requestedPin{return zero,errors.New("host pin differs from operator inventory")}
+ if pin==""{pin=requestedPin}
+ if k,e:=h.keyInfo(n.ID);e==nil{
+  if pin!=""&&pin!=k.HostPin{return zero,errors.New("recorded host pin differs; operator review required")}
+  signer,e:=readManagementSigner(h.managementKeyPath(n))
+  if e!=nil||ssh.FingerprintSHA256(signer.PublicKey())!=k.Fingerprint{return zero,errors.New("management identity differs; operator review required")}
+  return k,nil
+ }else if e!=sql.ErrNoRows{return zero,errors.New("key storage unavailable")}
+ if !validHostPin(pin){return zero,errors.New("verified SSH host fingerprint required")}
+ path:=h.managementKeyPath(n)
+ created:=false
+ if n.RootSSHKey==""{
+  if e:=os.MkdirAll(filepath.Dir(path),0700);e!=nil{return zero,errors.New("key directory unavailable")}
+  _,priv,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{return zero,e}
+  block,e:=ssh.MarshalPrivateKey(priv,"madn-arm-management-"+n.ID);if e!=nil{return zero,e}
+  file,e:=os.OpenFile(path,os.O_WRONLY|os.O_CREATE|os.O_EXCL,0600);if e!=nil{return zero,errors.New("key file already exists; operator reconciliation required")}
+  _,we:=file.Write(pem.EncodeToMemory(block));se:=file.Sync();ce:=file.Close()
+  if we!=nil||se!=nil||ce!=nil{_ = os.Remove(path);return zero,errors.New("key storage failed")}
+  created=true
+ }
+ signer,e:=readManagementSigner(path)
+ if e!=nil{if created{_ = os.Remove(path)};return zero,errors.New("management key not readable")}
+ pub:=strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+ u,_:=url.Parse(h.cfg.Origin)
+ line:="restrict,command=\"/usr/local/sbin/madn-arm-rootctl\" "+pub+" madn-arm-"+n.ID
+ if u!=nil&&net.ParseIP(u.Hostname())!=nil{line="from=\""+u.Hostname()+"\","+line}
+ k:=fleetKeyInfo{Node:n.ID,HostPin:pin,PublicKey:line,Fingerprint:ssh.FingerprintSHA256(signer.PublicKey()),Status:"pending"}
+ if _,e=h.db.Exec("INSERT INTO fleet_keys(node,host_pin,public_key,fingerprint,status) VALUES(?,?,?,?,?)",k.Node,k.HostPin,k.PublicKey,k.Fingerprint,k.Status);e!=nil{
+  if created{_ = os.Remove(path)}
+  return zero,errors.New("key record failed")
+ }
+ h.event("operator","management public key prepared",n.ID)
+ return k,nil
+}
+
+func (h *Hub) fleetKey(w http.ResponseWriter,r *http.Request){
+ var b struct{fleetAuthRequest; ID string `json:"id"`; HostPin string `json:"host_pin,omitempty"`; Add bool `json:"add,omitempty"`}
+ if decode(w,r,&b)!=nil||!protocol.ID.MatchString(b.ID){fail(w,400,"invalid key request");return}
+ if !h.fleetAuthorize(w,r,b.fleetAuthRequest,b.ID){return}
+ n,ok:=h.registeredNode(b.ID);if !ok{fail(w,404,"registered node required");return}
+ h.fleetMu.Lock();defer h.fleetMu.Unlock()
+ k,e:=h.prepareFleetKey(n,b.HostPin)
+ if e!=nil{fail(w,409,e.Error());return}
+ if !b.Add{j(w,200,k);return}
+ t,e:=h.startKeyEnrollment(n)
+ if e!=nil{fail(w,409,"another fleet task is running");return}
+ go h.finishKeyEnrollment(t,n,k,true)
+ j(w,202,map[string]string{"id":t.ID})
+}
+
+func (h *Hub) startKeyEnrollment(n Node)(fleetTask,error){
+ t:=fleetTask{ID:random(),Node:n.ID,Action:"add-key",Status:"running",Started:time.Now().UnixMilli()}
+ _,e:=h.db.Exec("INSERT INTO fleet_tasks(id,node,action,status,detail,started) VALUES(?,?,?,'running','Checking dedicated root key',?)",t.ID,t.Node,t.Action,t.Started)
+ return t,e
+}
+func (h *Hub) finishKeyEnrollment(t fleetTask,n Node,k fleetKeyInfo,allowBootstrap bool){
+ status,detail:="failed","Initial root authorization required; configure an approved bootstrap identity"
+ defer func(){
+  if _,e:=h.db.Exec("UPDATE fleet_tasks SET status=?,detail=?,finished=? WHERE id=?",status,detail,time.Now().UnixMilli(),t.ID);e!=nil{h.event("operator","key enrollment audit write failed",n.ID)}
+  h.event("operator","fleet add-key "+status,n.ID)
+ }()
+ p,e:=h.probeRoot(n,k)
+ if e!=nil&&allowBootstrap&&n.RootBootstrapKey!=""{
+  if e=h.installRootEnrollment(n,k);e!=nil{detail="Root enrollment refused or incomplete; check pinned identity and helper";h.setKeyState(n,"verification failed","");return}
+  p,e=h.probeRoot(n,k)
+ }
+ if e!=nil{h.setKeyState(n,"verification failed","");return}
+ h.setKeyState(n,"verified",p.AgentHash)
+ status,detail="succeeded","Restricted root key and helper verified"
+}
+
+// Only local operator-configured management identities are reconciled at boot.
+// This never installs keys or invokes a privileged action on a device.
+func (h *Hub) reconcileConfiguredKeys(){
+ for _,n:=range h.cfg.Nodes{
+  if n.RootSSHKey==""||n.RootSSHFingerprint==""{continue}
+  h.fleetMu.Lock()
+  k,e:=h.prepareFleetKey(n,"")
+  if e!=nil{h.fleetMu.Unlock();h.event("operator","configured management key needs review",n.ID);continue}
+  t,e:=h.startKeyEnrollment(n)
+  h.fleetMu.Unlock()
+  if e==nil{h.finishKeyEnrollment(t,n,k,false)}
+ }
 }
 
 type rootProbe struct {
@@ -370,6 +360,7 @@ func (h *Hub) fleetStatus(w http.ResponseWriter, r *http.Request) {
 				k.Status = "operator key pending"
 			}
 		}
+		k.BootstrapAvailable = n.RootBootstrapKey!="" || n.RootSSHKey!=""
 		if session.Role != "admin" {
 			k.PublicKey = ""
 		}
