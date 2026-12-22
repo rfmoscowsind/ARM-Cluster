@@ -280,12 +280,13 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
    <button v-for="v in (selected?views:datacenterViews)" :key="v" :aria-label="v" :class="{active:view===v}" :aria-current="view===v?'page':undefined" @click="choose(selected,v)"><Icon :name="viewIcon(v)"/><span>{{v}}</span><span v-if="v==='Alerts'&&activeAlerts.length" class="nav-count">{{selected?nodeAlerts.filter(a=>!a.resolved).length:activeAlerts.length}}</span></button>
   </nav>
   <main :class="{'console-view':selected&&view==='Console'&&role==='admin'&&node?.console}">
-   <div class="pagehead" :class="{'compact-node-head':selected&&view==='Summary'}">
+   <div class="pagehead" :class="{'compact-node-head':selected&&view==='Summary','compact-fleet-head':!selected&&view==='Summary'}">
     <div v-if="selected || view !== 'Summary'" class="page-title">
      <div class="crumb"><span>Datacenter</span><Icon name="right"/><span v-if="selected">ARM Cluster</span><Icon v-if="selected" name="right"/><span>{{selected?node?.name:view}}</span></div>
      <h1>{{selected?node?.name+' · '+view:view==='Summary'?'Datacenter overview':view}}</h1>
      <p v-if="!selected||view!=='Summary'" class="page-subtitle">{{selected?node?.address+' · '+(sample?.arch||'Physical node'):'MADN ARM Cluster · Physical node infrastructure'}}</p>
     </div>
+    <h1 v-else class="compact-fleet-title">Datacenter · Summary</h1>
     <div class="page-actions">
      <button v-if="node&&role==='admin'&&node.console&&view!=='Console'" @click="choose(selected,'Console')"><Icon name="console"/>Console</button>
      <button class="toolbar-button" :disabled="refreshing" aria-label="Refresh telemetry" title="Refresh telemetry" @click="refresh"><Icon name="refresh"/>Refresh</button>

@@ -67,27 +67,24 @@ const pendingUpdateLabel = computed(()=> 'Not managed by this UI yet')
 </script>
 
 <template>
-<div class="fleet-dashboard">
+<div class="fleet-dashboard compact-fleet">
  <section class="panel resource-panel">
-  <div class="panel-head"><div><h2>Cluster resources</h2><small>Live aggregate from fresh nodes · {{fresh.length}} / {{nodes.length}} reporting</small></div><span class="quiet">Last sample {{lastUpdate?new Date(lastUpdate).toLocaleTimeString(undefined,{hour12:false}):'—'}}</span></div>
+  <div class="panel-head"><div><h2>Cluster resources</h2><small>{{fresh.length}} / {{nodes.length}} nodes reporting · fresh samples only</small></div><span class="quiet">Last sample {{lastUpdate?new Date(lastUpdate).toLocaleTimeString(undefined,{hour12:false}):'—'}}</span></div>
   <div class="overview-metrics">
    <div class="overview-metric"><div class="overview-label"><Icon name="system"/>CPU</div><div class="overview-value"><span>{{fleetCores}} cores</span> <b>{{num(fleetCpu,'%')}}</b></div><div class="meter"><i :style="{width:(fleetCpu??0)+'%'}"></i></div><small>Core-weighted utilization</small></div>
    <div class="overview-metric"><div class="overview-label"><Icon name="storage"/>Memory</div><div class="overview-value">{{bytes(fleetRam)}} <b>{{pct(fleetRamUsed,fleetRam)}}</b></div><div class="meter"><i :style="{width:(ratio(fleetRamUsed,fleetRam)??0)+'%'}"></i></div><small>{{bytes(fleetRamUsed)}} used · {{bytes(Math.max(0,fleetRam-fleetRamUsed))}} available</small></div>
    <div class="overview-metric"><div class="overview-label"><Icon name="disk"/>Root storage</div><div class="overview-value">{{bytes(fleetDisk)}} <b>{{pct(fleetDiskUsed,fleetDisk)}}</b></div><div class="meter"><i :class="{warning:(ratio(fleetDiskUsed,fleetDisk)??0)>=85,hot:(ratio(fleetDiskUsed,fleetDisk)??0)>=95}" :style="{width:(ratio(fleetDiskUsed,fleetDisk)??0)+'%'}"></i></div><small>{{bytes(fleetDiskUsed)}} used · {{bytes(Math.max(0,fleetDisk-fleetDiskUsed))}} available</small></div>
-   <div class="overview-metric"><div class="overview-label"><Icon name="network"/>Network · aggregate</div><div class="overview-value"><span>{{fleetRx===null?'—':num(fleetRx/1e6,' Mb/s')}} ↓</span><b>{{fleetTx===null?'—':num(fleetTx/1e6,' Mb/s')}} ↑</b></div><div class="network-meter"><span>{{fresh.length}} nodes</span><span>RX / TX</span></div><small>Last reported throughput · non-loopback interfaces</small></div>
+   <div class="overview-metric"><div class="overview-label"><Icon name="network"/>Network · aggregate</div><div class="overview-value"><span>{{fleetRx===null?'—':num(fleetRx/1e6,' Mb/s')}} ↓</span><b>{{fleetTx===null?'—':num(fleetTx/1e6,' Mb/s')}} ↑</b></div><small>RX / TX · non-loopback interfaces</small></div>
   </div>
- </section>
-
- <section class="panel"><div class="panel-head"><h2>Live hardware telemetry</h2><span class="quiet">Fresh nodes only</span></div>
- <div class="overview-metrics hardware-strip">
- <div class="overview-metric"><small>Average CPU frequency</small><div class="overview-value">{{freq(fleetFreq)}}</div><small>Mean reported policy frequency</small></div>
- <div class="overview-metric"><small>Disk read / write</small><div class="overview-value">{{ioRate(aggregate('disk_read_bps'))}} read</div><small>{{ioRate(aggregate('disk_write_bps'))}} write</small></div>
- <div class="overview-metric"><small>Mean temperature</small><div class="overview-value">{{num(fleetTemp,' °C')}}</div><small>Cooling {{cooling.active}} / {{cooling.total}} active</small></div>
- <div class="overview-metric"><small>Load · 1 / 5 / 15 min</small><div class="overview-value">{{num(aggregate('load'))}} / {{num(aggregate('load5'))}} / {{num(aggregate('load15'))}}</div><small>{{aggregate('processes_running')??'—'}} runnable / {{aggregate('processes_total')??'—'}} processes; swap {{bytes(aggregate('swap_used'))}} / {{bytes(aggregate('swap_total'))}}</small></div>
+  <div class="overview-metrics hardware-strip" aria-label="Live hardware telemetry">
+ <div class="overview-metric"><div class="hardware-line"><small>Average CPU frequency</small><strong>{{freq(fleetFreq)}}</strong></div><small>Mean reported policy frequency</small></div>
+ <div class="overview-metric"><div class="hardware-line"><small>Disk I/O</small><strong>{{ioRate(aggregate('disk_read_bps'))}} read</strong></div><small>{{ioRate(aggregate('disk_write_bps'))}} write</small></div>
+ <div class="overview-metric"><div class="hardware-line"><small>Mean temperature</small><strong>{{num(fleetTemp,' °C')}}</strong></div><small>Cooling {{cooling.active}} / {{cooling.total}} active</small></div>
+ <div class="overview-metric"><div class="hardware-line"><small>Load · 1 / 5 / 15 min</small><strong>{{num(aggregate('load'))}} / {{num(aggregate('load5'))}} / {{num(aggregate('load15'))}}</strong></div><small>{{aggregate('processes_running')??'—'}} / {{aggregate('processes_total')??'—'}} processes · swap {{bytes(aggregate('swap_used'))}} / {{bytes(aggregate('swap_total'))}}</small></div>
  </div></section>
  <div class="fleet-middle-grid">
   <section class="panel inventory-panel">
-   <div class="panel-head"><div><h2>Node inventory</h2><small>Physical STB fleet · select a node to inspect</small></div><span class="quiet">{{nodes.length}} registered</span></div>
+   <div class="panel-head"><div><h2>Node inventory</h2></div><span class="quiet">{{nodes.length}} registered</span></div>
    <div class="tablewrap"><table class="fleet-table"><thead><tr><th>Node</th><th>Status</th><th>CPU</th><th>RAM</th><th>Storage</th><th>Temperature</th><th>Frequency</th><th>eMMC wear</th><th>Agent</th></tr></thead>
     <tbody><tr v-for="node in nodes" :key="node.id">
      <td><button class="link node-link" @click="emit('select',node.id)"><Icon name="node"/>{{node.name}}</button><small class="node-address">{{node.address}}</small></td>
@@ -103,28 +100,28 @@ const pendingUpdateLabel = computed(()=> 'Not managed by this UI yet')
   </section>
 
   <section class="panel fleet-health-panel">
-   <div class="panel-head"><div><h2>Fleet health</h2><small>Agent and storage condition</small></div><span class="quiet">{{fresh.length}} / {{nodes.length}} online</span></div>
+   <div class="panel-head"><div><h2>Fleet health</h2></div><span class="quiet">{{fresh.length}} / {{nodes.length}} online</span></div>
    <div class="fleet-health-list">
     <div><span><Icon name="node"/>Nodes</span><strong>{{fresh.length}} / {{nodes.length}} online</strong></div>
     <div><span><Icon name="agent"/>Agent build</span><strong>{{versionLabel}}</strong></div>
     <div><span><Icon name="refresh"/>Pending updates</span><strong>{{pendingUpdateLabel}}</strong></div>
     <div><span><Icon name="disk"/>eMMC wear health</span><strong><i class="text-good">{{fleetHealth.good}} normal</i> / <i class="text-warn">{{fleetHealth.warn}} warning</i> / <i class="text-bad">{{fleetHealth.bad}} critical</i></strong></div>
    </div>
-   <div class="fleet-health-note">Health reflects reported telemetry; a fresh heartbeat does not guarantee every service is healthy.</div>
+   <div class="fleet-health-note">Heartbeat health ≠ service health</div>
    <button class="text-button" @click="emit('openAlerts')">Review {{activeAlertCount}} active alerts <Icon name="right"/></button>
   </section>
  </div>
 
- <section class="panel monitoring-panel">
-  <div class="panel-head"><div><h2>Historical monitoring</h2><small>Persisted samples only · gaps are preserved when data is missing</small></div>
+ <section class="panel monitoring-panel compact-node-history">
+  <div class="panel-head"><div><h2>Historical monitoring</h2><small>Persisted samples · shared time range</small></div>
    <div class="ranges" aria-label="History range"><button v-for="item in ranges" :key="item" :aria-pressed="range===item" @click="emit('range',item)">{{item}}</button></div>
   </div>
   <div class="monitoring-grid">
-   <section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU &amp; memory utilization</strong><small>Current fresh-node cohort · capacity weighted</small></div><HistoryChart mode="resource" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
-   <section class="monitor-chart"><div class="monitor-chart-head"><strong>Temperature by node</strong><small>Separate series for each reporting STB</small></div><HistoryChart mode="temperature" :nodes="fresh" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
-   <section class="monitor-chart"><div class="monitor-chart-head"><strong>Network throughput · aggregate</strong><small>RX download / TX upload</small></div><HistoryChart mode="network" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
-   <section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU frequency &amp; disk I/O · aggregate</strong><small>Average frequency / summed read-write rates</small></div><HistoryChart mode="hardware" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
-  </div>
+   <section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU &amp; memory utilization</strong><small>Current fresh-node cohort · capacity weighted</small></div><HistoryChart compact mode="resource" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
+   <section class="monitor-chart"><div class="monitor-chart-head"><strong>Temperature by node</strong><small>Separate series for each reporting STB</small></div><HistoryChart compact mode="temperature" :nodes="fresh" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
+   <section class="monitor-chart"><div class="monitor-chart-head"><strong>Network throughput · aggregate</strong><small>RX download / TX upload</small></div><HistoryChart compact mode="network" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
+   <section class="monitor-chart"><div class="monitor-chart-head"><strong>CPU frequency &amp; disk I/O · aggregate</strong><small>Average frequency / summed read-write rates</small></div><HistoryChart compact mode="hardware" :points="history" :start="start" :end="end" :step="step" :loading="loading"/></section>
+  </div><p class="compact-history-note">Missing samples remain gaps · {{step>=60000?'Bucket averages':(step/1000)+'-second buckets'}} · current fresh-node cohort</p>
  </section>
 
  <section class="panel workflow-panel">

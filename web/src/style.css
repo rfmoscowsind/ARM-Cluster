@@ -340,3 +340,34 @@ dt:last-of-type,dd:last-child{border-bottom:0}
 @container (max-width:660px){.node-overview-grid,.compact-node-history .monitoring-grid{grid-template-columns:minmax(0,1fr)}.node-overview-section{border-right:0;border-bottom:1px solid var(--line-soft)}.node-overview-hardware{border-top:0;border-bottom:0}.compact-node-history .panel-head{flex-wrap:wrap}.compact-node-history .monitor-chart .chart{height:184px}}
 @container (min-width:661px){.compact-node-history .monitoring-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.compact-last-sample{margin-left:0;width:100%}.compact-received{display:none}.compact-node-meta{padding-bottom:8px}}
+
+/* Datacenter Summary density, matching compact physical-node views. */
+.compact-fleet-head{align-items:center;margin-bottom:8px;padding-bottom:0;border-bottom:0}
+.compact-fleet-head .compact-fleet-title{font-size:18px;font-weight:500}
+.compact-fleet{container-type:inline-size;gap:8px}
+.compact-fleet .panel-head{min-height:32px;padding:6px 12px}
+.compact-fleet .panel-head h2{font-size:13px}
+.compact-fleet .overview-metric{padding:8px 12px}
+.compact-fleet .overview-label{font-size:12px}
+.compact-fleet .overview-label .icon{color:var(--muted)}
+.compact-fleet .overview-value{font-size:18px;font-weight:600;margin:4px 0;gap:4px 8px;flex-wrap:wrap}
+.compact-fleet .overview-metric small{margin-top:4px;font-size:11px;line-height:15px}
+.compact-fleet .hardware-strip{border-top:1px solid var(--line)}
+.compact-fleet .hardware-line{display:flex;align-items:baseline;justify-content:space-between;gap:4px 8px;flex-wrap:wrap}
+.compact-fleet .hardware-line small{margin:0}
+.compact-fleet .hardware-line strong{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.compact-fleet .fleet-middle-grid{gap:8px;grid-template-columns:minmax(0,2.6fr) minmax(245px,1fr)}
+.compact-fleet .fleet-table th,.compact-fleet .fleet-table td{padding:4px 8px;font-size:11px;line-height:15px}
+.compact-fleet .fleet-table td small{font-size:10px;line-height:14px}
+.compact-fleet .fleet-table .node-link{line-height:16px;padding-block:0}
+.compact-fleet .fleet-health-list{padding:0 12px}
+.compact-fleet .fleet-health-list>div{padding:6px 0;min-height:28px}
+.compact-fleet .fleet-health-note{padding:4px 12px;font-size:11px}
+.compact-fleet .fleet-health-panel>.text-button{margin:0 12px 6px}
+.compact-fleet .monitoring-panel .monitor-chart-head small{font-size:10px}
+.compact-fleet .workflow-card{padding:8px 12px}
+.compact-fleet .workflow-steps{margin:8px 0;gap:4px 12px}
+.compact-fleet .workflow-state{text-transform:none;letter-spacing:0}
+@container (min-width:900px){.compact-fleet .overview-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.compact-fleet .overview-metric:nth-child(-n+2){border-bottom:0}.compact-fleet .overview-metric:nth-child(2){border-right:1px solid var(--line-soft)}}
+@container (max-width:899px){.compact-fleet .overview-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.compact-fleet .overview-metric:nth-child(-n+2){border-bottom:1px solid var(--line-soft)}.compact-fleet .overview-metric:nth-child(2){border-right:0}.compact-fleet .fleet-middle-grid{grid-template-columns:minmax(0,1fr)}}
+@container (max-width:480px){.compact-fleet .overview-metrics{grid-template-columns:minmax(0,1fr)}.compact-fleet .overview-metric{border-right:0;border-bottom:1px solid var(--line-soft)}.compact-fleet .overview-metric:last-child{border-bottom:0}.compact-fleet .panel-head{flex-wrap:wrap}.compact-fleet .fleet-health-list>div{flex-wrap:wrap}}
