@@ -1,15 +1,15 @@
 package main
 
 import (
- "bytes"
- "encoding/json"
- "errors"
- "net"
- "path/filepath"
- "strings"
- "time"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net"
+	"path/filepath"
+	"strings"
+	"time"
 
- "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh"
 )
 
 // This is a fixed installer, not a caller-controlled shell endpoint. It runs
@@ -68,26 +68,63 @@ if key not in old.splitlines():
 print('{"accepted":true}')
 `
 
-func (h *Hub) installRootEnrollment(n Node,k fleetKeyInfo)error{
- if n.RootBootstrapKey==""||!validHostPin(k.HostPin){return errors.New("operator root bootstrap required")}
- signer,e:=readManagementSigner(n.RootBootstrapKey);if e!=nil{return e}
- if ssh.FingerprintSHA256(signer.PublicKey())==k.Fingerprint{return errors.New("bootstrap and management identities must differ")}
- if rel,_,_,e:=h.releaseArtifact();e!=nil||!rel.Ready{return errors.New("verified release unavailable")}
- helper,e:=readBounded(filepath.Join(h.cfg.FleetReleaseDir,"madn-arm-rootctl"),131072);if e!=nil{return e}
- pub,e:=readBounded(filepath.Join(h.cfg.FleetReleaseDir,"release.pub"),16384);if e!=nil{return e}
- payload,e:=json.Marshal(map[string]any{"public_key":k.PublicKey,"helper":helper,"release_public":pub});if e!=nil||len(payload)>262144{return errors.New("invalid enrollment payload")}
- addr:=net.JoinHostPort(n.Address,"22")
- tcp,e:=h.dialSSH("tcp",addr,5*time.Second);if e!=nil{return e};defer tcp.Close()
- if e=tcp.SetDeadline(time.Now().Add(20*time.Second));e!=nil{return e}
- cfg:=&ssh.ClientConfig{User:"root",Auth:[]ssh.AuthMethod{ssh.PublicKeys(signer)},HostKeyCallback:pinnedHostKey(k.HostPin),Timeout:5*time.Second}
- conn,ch,reqs,e:=ssh.NewClientConn(tcp,addr,cfg);if e!=nil{return e}
- client:=ssh.NewClient(conn,ch,reqs);defer client.Close()
- s,e:=client.NewSession();if e!=nil{return e};defer s.Close()
- out,stderr:=&cappedOutput{max:8192},&cappedOutput{max:4096}
- s.Stdout,s.Stderr=out,stderr;s.Stdin=bytes.NewReader(payload)
- // Quote a constant script only; all variable data is JSON on stdin.
- command:="/usr/bin/python3 -c '"+strings.ReplaceAll(rootEnrollmentScript,"'","'\"'\"'")+"'"
- if e=s.Run(command);e!=nil{return e}
- if strings.TrimSpace(out.buf.String())!="{\"accepted\":true}"{return errors.New("installer acknowledgement missing")}
- return nil
+func (h *Hub) installRootEnrollment(n Node, k fleetKeyInfo) error {
+	if n.RootBootstrapKey == "" || !validHostPin(k.HostPin) {
+		return errors.New("operator root bootstrap required")
+	}
+	signer, e := readManagementSigner(n.RootBootstrapKey)
+	if e != nil {
+		return e
+	}
+	if ssh.FingerprintSHA256(signer.PublicKey()) == k.Fingerprint {
+		return errors.New("bootstrap and management identities must differ")
+	}
+	if rel, _, _, e := h.releaseArtifact(); e != nil || !rel.Ready {
+		return errors.New("verified release unavailable")
+	}
+	helper, e := readBounded(filepath.Join(h.cfg.FleetReleaseDir, "madn-arm-rootctl"), 131072)
+	if e != nil {
+		return e
+	}
+	pub, e := readBounded(filepath.Join(h.cfg.FleetReleaseDir, "release.pub"), 16384)
+	if e != nil {
+		return e
+	}
+	payload, e := json.Marshal(map[string]any{"public_key": k.PublicKey, "helper": helper, "release_public": pub})
+	if e != nil || len(payload) > 262144 {
+		return errors.New("invalid enrollment payload")
+	}
+	addr := net.JoinHostPort(n.Address, "22")
+	tcp, e := h.dialSSH("tcp", addr, 5*time.Second)
+	if e != nil {
+		return e
+	}
+	defer tcp.Close()
+	if e = tcp.SetDeadline(time.Now().Add(20 * time.Second)); e != nil {
+		return e
+	}
+	cfg := &ssh.ClientConfig{User: "root", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: pinnedHostKey(k.HostPin), Timeout: 5 * time.Second}
+	conn, ch, reqs, e := ssh.NewClientConn(tcp, addr, cfg)
+	if e != nil {
+		return e
+	}
+	client := ssh.NewClient(conn, ch, reqs)
+	defer client.Close()
+	s, e := client.NewSession()
+	if e != nil {
+		return e
+	}
+	defer s.Close()
+	out, stderr := &cappedOutput{max: 8192}, &cappedOutput{max: 4096}
+	s.Stdout, s.Stderr = out, stderr
+	s.Stdin = bytes.NewReader(payload)
+	// Quote a constant script only; all variable data is JSON on stdin.
+	command := "/usr/bin/python3 -c '" + strings.ReplaceAll(rootEnrollmentScript, "'", "'\"'\"'") + "'"
+	if e = s.Run(command); e != nil {
+		return e
+	}
+	if strings.TrimSpace(out.buf.String()) != "{\"accepted\":true}" {
+		return errors.New("installer acknowledgement missing")
+	}
+	return nil
 }

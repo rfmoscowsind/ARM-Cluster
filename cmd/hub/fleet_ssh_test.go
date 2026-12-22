@@ -132,21 +132,33 @@ func TestRestrictedRootSSH(t *testing.T) {
 	h.cfg.FleetEnabled = true
 	n.RootSSHFingerprint = k.HostPin
 	h.nodes[n.ID] = n
-	admin := request(h,"POST","/api/v1/login",map[string]string{"token":"synthetic-admin"},"",nil,h.cfg.Origin).Result().Cookies()[0]
-	w := request(h,"POST","/api/v1/fleet/key",map[string]any{"id":n.ID,"confirm":n.ID,"password":"synthetic-admin","add":true},"",admin,h.cfg.Origin)
-	if w.Code!=202 {t.Fatal("add key",w.Code,w.Body.String())}
-	var accepted map[string]string
-	if e=json.Unmarshal(w.Body.Bytes(),&accepted);e!=nil{t.Fatal(e)}
-	deadline:=time.Now().Add(5*time.Second)
-	for {
-	 var status string
-	 if e=h.db.QueryRow("SELECT status FROM fleet_tasks WHERE id=?",accepted["id"]).Scan(&status);e!=nil{t.Fatal(e)}
-	 if status=="succeeded"{break}
-	 if status!="running"||time.Now().After(deadline){t.Fatal("add task",status)}
-	 time.Sleep(20*time.Millisecond)
+	admin := request(h, "POST", "/api/v1/login", map[string]string{"token": "synthetic-admin"}, "", nil, h.cfg.Origin).Result().Cookies()[0]
+	w := request(h, "POST", "/api/v1/fleet/key", map[string]any{"id": n.ID, "confirm": n.ID, "password": "synthetic-admin", "add": true}, "", admin, h.cfg.Origin)
+	if w.Code != 202 {
+		t.Fatal("add key", w.Code, w.Body.String())
 	}
-	registered,e:=h.keyInfo(n.ID)
-	if e!=nil||registered.Status!="verified"||registered.Fingerprint!=k.Fingerprint {t.Fatal("key status",registered.Status,e)}
+	var accepted map[string]string
+	if e = json.Unmarshal(w.Body.Bytes(), &accepted); e != nil {
+		t.Fatal(e)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var status string
+		if e = h.db.QueryRow("SELECT status FROM fleet_tasks WHERE id=?", accepted["id"]).Scan(&status); e != nil {
+			t.Fatal(e)
+		}
+		if status == "succeeded" {
+			break
+		}
+		if status != "running" || time.Now().After(deadline) {
+			t.Fatal("add task", status)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	registered, e := h.keyInfo(n.ID)
+	if e != nil || registered.Status != "verified" || registered.Fingerprint != k.Fingerprint {
+		t.Fatal("key status", registered.Status, e)
+	}
 	for _, want := range []string{"madn-arm-probe", "madn-arm-reboot", "madn-arm-shutdown", "madn-arm-probe"} {
 		select {
 		case got := <-commands:

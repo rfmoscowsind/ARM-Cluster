@@ -32,28 +32,28 @@ type Node struct {
 	TokenHash          string `json:"token_hash"`
 	SSHUser            string `json:"ssh_user"`
 	RootSSHKey         string `json:"root_ssh_key,omitempty"`
-	RootBootstrapKey string `json:"root_bootstrap_key,omitempty"`
+	RootBootstrapKey   string `json:"root_bootstrap_key,omitempty"`
 	RootSSHFingerprint string `json:"root_ssh_fingerprint,omitempty"`
 	SSHKey             string `json:"ssh_key"`
 	SSHFingerprint     string `json:"ssh_fingerprint"`
 }
 type Config struct {
-	Listen             string `json:"listen"`
-	Origin             string `json:"origin"`
-	Cert               string `json:"cert"`
-	Key                string `json:"key"`
-	DB                 string `json:"db"`
-	Web                string `json:"web"`
-	AdminHash          string `json:"admin_hash,omitempty"`
-	AdminPasswordHash  string `json:"admin_password_hash,omitempty"`
-	AdminTOTP          string `json:"admin_totp,omitempty"`
-	ViewerHash         string `json:"viewer_hash,omitempty"`
-	ViewerPasswordHash string `json:"viewer_password_hash,omitempty"`
-	Nodes              []Node `json:"nodes"`
-	FleetEnabled       bool   `json:"fleet_enabled,omitempty"`
-	FleetAutoRegisterKeys bool `json:"fleet_auto_register_keys,omitempty"`
-	FleetSubnet        string `json:"fleet_subnet,omitempty"`
-	FleetReleaseDir    string `json:"fleet_release_dir,omitempty"`
+	Listen                string `json:"listen"`
+	Origin                string `json:"origin"`
+	Cert                  string `json:"cert"`
+	Key                   string `json:"key"`
+	DB                    string `json:"db"`
+	Web                   string `json:"web"`
+	AdminHash             string `json:"admin_hash,omitempty"`
+	AdminPasswordHash     string `json:"admin_password_hash,omitempty"`
+	AdminTOTP             string `json:"admin_totp,omitempty"`
+	ViewerHash            string `json:"viewer_hash,omitempty"`
+	ViewerPasswordHash    string `json:"viewer_password_hash,omitempty"`
+	Nodes                 []Node `json:"nodes"`
+	FleetEnabled          bool   `json:"fleet_enabled,omitempty"`
+	FleetAutoRegisterKeys bool   `json:"fleet_auto_register_keys,omitempty"`
+	FleetSubnet           string `json:"fleet_subnet,omitempty"`
+	FleetReleaseDir       string `json:"fleet_release_dir,omitempty"`
 }
 type Session struct {
 	Role    string
@@ -559,7 +559,9 @@ func main() {
 		log.Fatal(e)
 	}
 	defer h.db.Close()
-	if c.FleetEnabled && c.FleetAutoRegisterKeys { go h.reconcileConfiguredKeys() }
+	if c.FleetEnabled && c.FleetAutoRegisterKeys {
+		go h.reconcileConfiguredKeys()
+	}
 	go func() {
 		for {
 			time.Sleep(time.Hour)
