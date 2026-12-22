@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -20,21 +21,33 @@ const rollupSchema = `
  node TEXT NOT NULL,step INTEGER NOT NULL,bucket INTEGER NOT NULL,samples INTEGER NOT NULL,
  cpu_sum REAL NOT NULL,cpu_n INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_n INTEGER NOT NULL,
  rx_sum REAL NOT NULL,rx_n INTEGER NOT NULL,tx_sum REAL NOT NULL,tx_n INTEGER NOT NULL,
+ temp_sum REAL NOT NULL DEFAULT 0,temp_n INTEGER NOT NULL DEFAULT 0,
+ freq_sum REAL NOT NULL DEFAULT 0,freq_n INTEGER NOT NULL DEFAULT 0,
+ read_sum REAL NOT NULL DEFAULT 0,read_n INTEGER NOT NULL DEFAULT 0,
+ write_sum REAL NOT NULL DEFAULT 0,write_n INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(node,step,bucket)) WITHOUT ROWID;`
 
-const rollupSelect = `INSERT INTO metric_rollups(node,step,bucket,samples,cpu_sum,cpu_n,ram_sum,ram_n,rx_sum,rx_n,tx_sum,tx_n)
+const rollupSelect = `INSERT INTO metric_rollups(node,step,bucket,samples,cpu_sum,cpu_n,ram_sum,ram_n,rx_sum,rx_n,tx_sum,tx_n,temp_sum,temp_n,freq_sum,freq_n,read_sum,read_n,write_sum,write_n)
  SELECT node,?,(at / ?) * ? AS bucket,COUNT(*),
  COALESCE(SUM(json_extract(CAST(body AS TEXT),'$.cpu')),0),COUNT(json_extract(CAST(body AS TEXT),'$.cpu')),
  COALESCE(SUM(100.0*json_extract(CAST(body AS TEXT),'$.ram_used')/NULLIF(json_extract(CAST(body AS TEXT),'$.ram_total'),0)),0),
  COUNT(100.0*json_extract(CAST(body AS TEXT),'$.ram_used')/NULLIF(json_extract(CAST(body AS TEXT),'$.ram_total'),0)),
  COALESCE(SUM(json_extract(CAST(body AS TEXT),'$.rx')),0),COUNT(json_extract(CAST(body AS TEXT),'$.rx')),
- COALESCE(SUM(json_extract(CAST(body AS TEXT),'$.tx')),0),COUNT(json_extract(CAST(body AS TEXT),'$.tx'))
+ COALESCE(SUM(json_extract(CAST(body AS TEXT),'$.tx')),0),COUNT(json_extract(CAST(body AS TEXT),'$.tx')),
+ COALESCE(SUM(json_extract(CAST(body AS TEXT),'$.temp')),0),COUNT(json_extract(CAST(body AS TEXT),'$.temp')),
+ COALESCE(SUM(json_extract(CAST(body AS TEXT),'$.cpu_freq_hz')),0),COUNT(json_extract(CAST(body AS TEXT),'$.cpu_freq_hz')),
+ COALESCE(SUM(json_extract(CAST(body AS TEXT),'$.disk_read_bps')),0),COUNT(json_extract(CAST(body AS TEXT),'$.disk_read_bps')),
+ COALESCE(SUM(json_extract(CAST(body AS TEXT),'$.disk_write_bps')),0),COUNT(json_extract(CAST(body AS TEXT),'$.disk_write_bps'))
  FROM samples WHERE `
 const rollupGroup = ` GROUP BY node,bucket
  ON CONFLICT(node,step,bucket) DO UPDATE SET
  samples=samples+excluded.samples,cpu_sum=cpu_sum+excluded.cpu_sum,cpu_n=cpu_n+excluded.cpu_n,
  ram_sum=ram_sum+excluded.ram_sum,ram_n=ram_n+excluded.ram_n,
- rx_sum=rx_sum+excluded.rx_sum,rx_n=rx_n+excluded.rx_n,tx_sum=tx_sum+excluded.tx_sum,tx_n=tx_n+excluded.tx_n`
+ rx_sum=rx_sum+excluded.rx_sum,rx_n=rx_n+excluded.rx_n,tx_sum=tx_sum+excluded.tx_sum,tx_n=tx_n+excluded.tx_n,
+ temp_sum=temp_sum+excluded.temp_sum,temp_n=temp_n+excluded.temp_n,
+ freq_sum=freq_sum+excluded.freq_sum,freq_n=freq_n+excluded.freq_n,
+ read_sum=read_sum+excluded.read_sum,read_n=read_n+excluded.read_n,
+ write_sum=write_sum+excluded.write_sum,write_n=write_n+excluded.write_n`
 
 func (h *Hub) initHistory() error {
 	tx, e := h.db.Begin()
@@ -48,7 +61,45 @@ func (h *Hub) initHistory() error {
 	var version int
 	e = tx.QueryRow("SELECT version FROM history_meta WHERE id=1").Scan(&version)
 	if e == nil {
-		if version != 1 {
+		if version == 1 {
+			// A rollback to a v1 binary can retain the additive columns.
+			// Probe their presence before altering the table again.
+			for _, statement := range []string{
+				"ALTER TABLE metric_rollups ADD COLUMN temp_sum REAL NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN temp_n INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN freq_sum REAL NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN freq_n INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN read_sum REAL NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN read_n INTEGER NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN write_sum REAL NOT NULL DEFAULT 0",
+				"ALTER TABLE metric_rollups ADD COLUMN write_n INTEGER NOT NULL DEFAULT 0",
+			} {
+				column := strings.Fields(statement)[5]
+				var present int
+				if e = tx.QueryRow("SELECT COUNT(*) FROM pragma_table_info('metric_rollups') WHERE name=?", column).Scan(&present); e != nil {
+					return e
+				}
+				if present == 0 {
+					if _, e = tx.Exec(statement); e != nil {
+						return e
+					}
+				}
+			}
+			// Populate only new metrics from retained raw data, preserving existing rollup counts.
+			for _, step := range []int64{minuteMs, hourMs} {
+				if _, e = tx.Exec(rollupSelect+"1=1"+` GROUP BY node,bucket
+ ON CONFLICT(node,step,bucket) DO UPDATE SET
+ temp_sum=excluded.temp_sum,temp_n=excluded.temp_n,
+ freq_sum=excluded.freq_sum,freq_n=excluded.freq_n,
+ read_sum=excluded.read_sum,read_n=excluded.read_n,
+ write_sum=excluded.write_sum,write_n=excluded.write_n`, step, step, step); e != nil {
+					return e
+				}
+			}
+			if _, e = tx.Exec("UPDATE history_meta SET version=2 WHERE id=1"); e != nil {
+				return e
+			}
+		} else if version != 2 {
 			return errors.New("unsupported history schema")
 		}
 		return tx.Commit()
@@ -75,7 +126,7 @@ func (h *Hub) initHistory() error {
  ) WHERE rn=1`); e != nil {
 		return e
 	}
-	if _, e = tx.Exec("INSERT INTO history_meta(id,version) VALUES(1,1)"); e != nil {
+	if _, e = tx.Exec("INSERT INTO history_meta(id,version) VALUES(1,2)"); e != nil {
 		return e
 	}
 	return tx.Commit()
@@ -114,17 +165,21 @@ func (h *Hub) pruneHistory(now time.Time) error {
 }
 
 type HistoryPoint struct {
-	At    int64    `json:"at"`
-	CPU   *float64 `json:"cpu"`
-	RAM   *float64 `json:"ram"`
-	RX    *float64 `json:"rx"`
-	TX    *float64 `json:"tx"`
-	Count int      `json:"count"`
+	At           int64    `json:"at"`
+	CPU          *float64 `json:"cpu"`
+	RAM          *float64 `json:"ram"`
+	RX           *float64 `json:"rx"`
+	TX           *float64 `json:"tx"`
+	Count        int      `json:"count"`
+	Temp         *float64 `json:"temp"`
+	CPUFreqHz    *float64 `json:"cpu_freq_hz"`
+	DiskReadBps  *float64 `json:"disk_read_bps"`
+	DiskWriteBps *float64 `json:"disk_write_bps"`
 }
 
 func (h *Hub) history(w http.ResponseWriter, r *http.Request) {
 	node := r.PathValue("id")
-	if _, ok := h.nodes[node]; !ok {
+	if _, ok := h.registeredNode(node); !ok {
 		fail(w, 404, "node not found")
 		return
 	}
@@ -153,12 +208,16 @@ func (h *Hub) history(w http.ResponseWriter, r *http.Request) {
 		rows, e = h.db.Query(`SELECT (at / ?) * ? AS bucket,
  AVG(json_extract(CAST(body AS TEXT),'$.cpu')),
  AVG(100.0*json_extract(CAST(body AS TEXT),'$.ram_used')/NULLIF(json_extract(CAST(body AS TEXT),'$.ram_total'),0)),
- AVG(json_extract(CAST(body AS TEXT),'$.rx')),AVG(json_extract(CAST(body AS TEXT),'$.tx')),COUNT(*)
+ AVG(json_extract(CAST(body AS TEXT),'$.rx')),AVG(json_extract(CAST(body AS TEXT),'$.tx')),COUNT(*),
+ AVG(json_extract(CAST(body AS TEXT),'$.temp')),AVG(json_extract(CAST(body AS TEXT),'$.cpu_freq_hz')),
+ AVG(json_extract(CAST(body AS TEXT),'$.disk_read_bps')),AVG(json_extract(CAST(body AS TEXT),'$.disk_write_bps'))
  FROM samples WHERE node=? AND at>=? AND at<=? GROUP BY bucket ORDER BY bucket`, step, step, node, start, end)
 	} else {
 		rows, e = h.db.Query(`SELECT (bucket / ?) * ? AS display_bucket,
  SUM(cpu_sum)/NULLIF(SUM(cpu_n),0),SUM(ram_sum)/NULLIF(SUM(ram_n),0),
- SUM(rx_sum)/NULLIF(SUM(rx_n),0),SUM(tx_sum)/NULLIF(SUM(tx_n),0),SUM(samples)
+ SUM(rx_sum)/NULLIF(SUM(rx_n),0),SUM(tx_sum)/NULLIF(SUM(tx_n),0),SUM(samples),
+ SUM(temp_sum)/NULLIF(SUM(temp_n),0),SUM(freq_sum)/NULLIF(SUM(freq_n),0),
+ SUM(read_sum)/NULLIF(SUM(read_n),0),SUM(write_sum)/NULLIF(SUM(write_n),0)
  FROM metric_rollups WHERE node=? AND step=? AND bucket>=? AND bucket<=? GROUP BY display_bucket ORDER BY display_bucket`, step, step, node, source, start, end)
 	}
 	if e != nil {
@@ -169,7 +228,7 @@ func (h *Hub) history(w http.ResponseWriter, r *http.Request) {
 	out := []HistoryPoint{}
 	for rows.Next() {
 		var p HistoryPoint
-		if e = rows.Scan(&p.At, &p.CPU, &p.RAM, &p.RX, &p.TX, &p.Count); e != nil {
+		if e = rows.Scan(&p.At, &p.CPU, &p.RAM, &p.RX, &p.TX, &p.Count, &p.Temp, &p.CPUFreqHz, &p.DiskReadBps, &p.DiskWriteBps); e != nil {
 			fail(w, 500, "invalid history")
 			return
 		}

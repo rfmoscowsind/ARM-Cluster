@@ -21,6 +21,8 @@ func TestBrowserQA(t *testing.T) {
 		t.Skip("optional Chromium/Playwright fixture")
 	}
 	h := testHub(t)
+	h.cfg.FleetEnabled = true
+	h.cfg.FleetSubnet = "192.168.0.0/24"
 	web, e := filepath.Abs("../../web/dist")
 	if e != nil {
 		t.Fatal(e)
@@ -86,6 +88,17 @@ func TestBrowserQA(t *testing.T) {
 	p := s
 	p.Node, p.Host, p.Seq = "node2", "synthetic-arm-02", 1
 	p.Lifetime, p.DiskUsed = "0x01 0x01", 2800000000
+	for i := 0; i < 180; i++ {
+		if i >= 65 && i < 85 {
+			continue
+		}
+		q := p
+		q.Seq = uint64(i + 1)
+		q.At = now - int64(180-i)*5000 + 1200
+		q.ServicesAt = q.At
+		insertHistorical(t, h, q)
+	}
+	p.Seq = 181
 	if w := request(h, "POST", "/api/v1/telemetry", p, "synthetic-agent2", nil, ""); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}

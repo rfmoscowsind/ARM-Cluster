@@ -135,3 +135,80 @@ func TestRollupAtomicDuplicate(t *testing.T) {
 		t.Fatal("duplicate affected rollup", total, e)
 	}
 }
+
+func TestRollupSchemaV1MigrationAddsHardwareColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-v1.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+		CREATE TABLE history_meta(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL);
+		INSERT INTO history_meta(id,version) VALUES(1,1);
+		CREATE TABLE metric_rollups(
+			node TEXT NOT NULL,step INTEGER NOT NULL,bucket INTEGER NOT NULL,samples INTEGER NOT NULL,
+			cpu_sum REAL NOT NULL,cpu_n INTEGER NOT NULL,ram_sum REAL NOT NULL,ram_n INTEGER NOT NULL,
+			rx_sum REAL NOT NULL,rx_n INTEGER NOT NULL,tx_sum REAL NOT NULL,tx_n INTEGER NOT NULL,
+			PRIMARY KEY(node,step,bucket)) WITHOUT ROWID;
+		INSERT INTO metric_rollups VALUES('node1',60000,120000,1,20,1,50,1,8,1,4,1);
+		INSERT INTO metric_rollups VALUES('node1',3600000,0,1,20,1,50,1,8,1,4,1);
+		CREATE TABLE samples(node TEXT NOT NULL,instance TEXT NOT NULL,seq INTEGER NOT NULL,at INTEGER NOT NULL,received INTEGER NOT NULL,body BLOB NOT NULL,PRIMARY KEY(node,instance,seq));
+		INSERT INTO samples VALUES('node1','00112233445566778899aabbccddeeff',1,120000,120000,'{"node":"node1","at":120000,"cpu":20,"ram_total":100,"ram_used":50,"rx":8,"tx":4,"temp":48,"cpu_freq_hz":1512000000,"disk_read_bps":0,"disk_write_bps":512}');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	cfg := Config{Origin: "https://lab.example", AdminHash: digest("synthetic-admin"), DB: path,
+		Nodes: []Node{{ID: "node1", Name: "Node 1", Address: "192.168.0.2", TokenHash: digest("synthetic-agent")}}}
+	h, err := newHub(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.db.Close()
+	var version int
+	if err = h.db.QueryRow("SELECT version FROM history_meta WHERE id=1").Scan(&version); err != nil || version != 2 {
+		t.Fatalf("history schema version=%d err=%v", version, err)
+	}
+	var samples, tempCount, writeCount int
+	var cpuSum, tempSum, writeSum float64
+	if err = h.db.QueryRow("SELECT samples,cpu_sum,temp_sum,temp_n,write_sum,write_n FROM metric_rollups WHERE node='node1' AND step=60000 AND bucket=120000").Scan(&samples, &cpuSum, &tempSum, &tempCount, &writeSum, &writeCount); err != nil || samples != 1 || cpuSum != 20 || tempSum != 48 || tempCount != 1 || writeSum != 512 || writeCount != 1 {
+		t.Fatalf("migration changed existing counts or lost hardware data: %d %f %f %d %f %d %v", samples, cpuSum, tempSum, tempCount, writeSum, writeCount, err)
+	}
+	columns := map[string]bool{}
+	rows, err := h.db.Query("PRAGMA table_info(metric_rollups)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var defaultValue any
+		if err = rows.Scan(&cid, &name, &typ, &notnull, &defaultValue, &pk); err != nil {
+			t.Fatal(err)
+		}
+		columns[name] = true
+	}
+	for _, name := range []string{"temp_sum", "temp_n", "freq_sum", "freq_n", "read_sum", "read_n", "write_sum", "write_n"} {
+		if !columns[name] {
+			t.Fatalf("missing migrated column %s", name)
+		}
+	}
+}
+
+func TestHardwareHistoryPreservesZeroAndNull(t *testing.T) {
+	h := testHub(t)
+	now := time.Now().UnixMilli()/60000*60000 - 60000
+	temp, read, zero := 48.0, 2048.0, 0.0
+	freq := uint64(1512000000)
+	s := protocol.Sample{Node: "node1", Instance: "00112233445566778899aabbccddeeff", Seq: 1, At: now, Cores: 4, RAMTotal: 1024, Temp: &temp, CPUFreqHz: &freq, DiskReadBps: &read, DiskWriteBps: &zero}
+	insertHistorical(t, h, s)
+	s.Seq, s.At = 2, now+5000
+	s.Temp, s.CPUFreqHz, s.DiskReadBps, s.DiskWriteBps = nil, nil, nil, nil
+	insertHistorical(t, h, s)
+	var n, tn, wn int
+	var ts, ws float64
+	if err := h.db.QueryRow("SELECT samples,temp_n,temp_sum,write_n,write_sum FROM metric_rollups WHERE node=? AND step=? AND bucket=?", s.Node, minuteMs, now).Scan(&n, &tn, &ts, &wn, &ws); err != nil || n != 2 || tn != 1 || ts != 48 || wn != 1 || ws != 0 {
+		t.Fatalf("hardware rollup: %d %d %f %d %f %v", n, tn, ts, wn, ws, err)
+	}
+}

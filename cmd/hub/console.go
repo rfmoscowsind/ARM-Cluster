@@ -333,7 +333,7 @@ func (h *Hub) issueAttachTicket(owner, node, consoleID string) (string, error) {
 
 func (h *Hub) issueTicket(w http.ResponseWriter, r *http.Request) {
 	id, s, _ := h.session(r)
-	n, ok := h.nodes[r.PathValue("id")]
+	n, ok := h.registeredNode(r.PathValue("id"))
 	if s.Role != "admin" {
 		fail(w, 403, "admin required")
 		return

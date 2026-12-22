@@ -47,12 +47,16 @@ func syncAlerts(tx *sql.Tx, node, state string, s *protocol.Sample, now time.Tim
 	return nil
 }
 func (h *Hub) refreshAlerts(now time.Time) error {
+	nodes, e := h.registeredNodes()
+	if e != nil {
+		return e
+	}
 	tx, e := h.db.Begin()
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	for _, n := range h.cfg.Nodes {
+	for _, n := range nodes {
 		var body []byte
 		var received, at int64
 		e = tx.QueryRow("SELECT body,received,at FROM node_latest WHERE node=?", n.ID).Scan(&body, &received, &at)

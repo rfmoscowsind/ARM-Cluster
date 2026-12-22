@@ -27,3 +27,16 @@ later exposed and verified.
 All new fields are optional and omitted by older agents. The hub accepts both old
 and new samples without a database schema migration; raw sample JSON stores the
 new fields as they arrive.
+
+
+## Static hardware identity in node inventory
+
+Static physical hardware identity is operator-maintained inventory metadata, separate from dynamic telemetry. Each configured node may define optional `board_model`, `soc_model`, and `cpu_topology` fields. The hub returns these safe fields through the authenticated node inventory API. Missing metadata is shown as not recorded; the UI does not infer a processor model from CPU core count alone.
+
+The four ZTE B860H nodes were directly checked over SSH on 2026-12-22:
+- Device-tree model: `ZTE B860H`; root compatible: `zte,b860h`, `amlogic,p212`.
+- CPU info on each node: four processors, ARM implementer `0x41`, CPU part `0xd03` (Cortex-A53).
+- SoC inventory identity: Amlogic S905X / Meson GXL platform, consistent with the previously verified P212 board inventory.
+- Display form: `Amlogic S905X (Meson GXL)` and `4× Cortex-A53`.
+
+These values are configured per static node after direct device verification. They are not claimed as live agent telemetry. Dynamically enrolled nodes without an operator hardware profile remain unclassified until verified.

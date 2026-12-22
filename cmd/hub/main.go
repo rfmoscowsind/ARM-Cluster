@@ -26,27 +26,37 @@ import (
 )
 
 type Node struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Address        string `json:"address"`
-	TokenHash      string `json:"token_hash"`
-	SSHUser        string `json:"ssh_user"`
-	SSHKey         string `json:"ssh_key"`
-	SSHFingerprint string `json:"ssh_fingerprint"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Address            string `json:"address"`
+	BoardModel         string `json:"board_model,omitempty"`
+	SoCModel           string `json:"soc_model,omitempty"`
+	CPUTopology        string `json:"cpu_topology,omitempty"`
+	TokenHash          string `json:"token_hash"`
+	SSHUser            string `json:"ssh_user"`
+	RootSSHKey         string `json:"root_ssh_key,omitempty"`
+	RootBootstrapKey   string `json:"root_bootstrap_key,omitempty"`
+	RootSSHFingerprint string `json:"root_ssh_fingerprint,omitempty"`
+	SSHKey             string `json:"ssh_key"`
+	SSHFingerprint     string `json:"ssh_fingerprint"`
 }
 type Config struct {
-	Listen             string `json:"listen"`
-	Origin             string `json:"origin"`
-	Cert               string `json:"cert"`
-	Key                string `json:"key"`
-	DB                 string `json:"db"`
-	Web                string `json:"web"`
-	AdminHash          string `json:"admin_hash,omitempty"`
-	AdminPasswordHash  string `json:"admin_password_hash,omitempty"`
-	AdminTOTP          string `json:"admin_totp,omitempty"`
-	ViewerHash         string `json:"viewer_hash,omitempty"`
-	ViewerPasswordHash string `json:"viewer_password_hash,omitempty"`
-	Nodes              []Node `json:"nodes"`
+	Listen                string `json:"listen"`
+	Origin                string `json:"origin"`
+	Cert                  string `json:"cert"`
+	Key                   string `json:"key"`
+	DB                    string `json:"db"`
+	Web                   string `json:"web"`
+	AdminHash             string `json:"admin_hash,omitempty"`
+	AdminPasswordHash     string `json:"admin_password_hash,omitempty"`
+	AdminTOTP             string `json:"admin_totp,omitempty"`
+	ViewerHash            string `json:"viewer_hash,omitempty"`
+	ViewerPasswordHash    string `json:"viewer_password_hash,omitempty"`
+	Nodes                 []Node `json:"nodes"`
+	FleetEnabled          bool   `json:"fleet_enabled,omitempty"`
+	FleetAutoRegisterKeys bool   `json:"fleet_auto_register_keys,omitempty"`
+	FleetSubnet           string `json:"fleet_subnet,omitempty"`
+	FleetReleaseDir       string `json:"fleet_release_dir,omitempty"`
 }
 type Session struct {
 	Role    string
@@ -57,28 +67,41 @@ type Ticket struct {
 	Expires                  time.Time
 }
 type Hub struct {
-	cfg           Config
-	db            *sql.DB
-	nodes         map[string]Node
-	mu            sync.Mutex
-	sessions      map[string]Session
-	tickets       map[string]Ticket
-	active        chan struct{}
-	consoleMu     sync.Mutex
-	consoles      map[string]*ConsoleSession
-	attempts      int
-	attemptWindow time.Time
-	dialSSH       func(string, string, time.Duration) (net.Conn, error)
+	cfg                Config
+	db                 *sql.DB
+	nodes              map[string]Node
+	mu                 sync.Mutex
+	sessions           map[string]Session
+	tickets            map[string]Ticket
+	active             chan struct{}
+	consoleMu          sync.Mutex
+	consoles           map[string]*ConsoleSession
+	fleetAttempts      int
+	fleetAttemptWindow time.Time
+	fleetMu            sync.Mutex
+	fleetReleaseMu     sync.Mutex
+	fleetReleaseAt     time.Time
+	fleetRelease       fleetRelease
+	attempts           int
+	attemptWindow      time.Time
+	dialSSH            func(string, string, time.Duration) (net.Conn, error)
 }
 type NodeView struct {
-	ID       string           `json:"id"`
-	Name     string           `json:"name"`
-	Address  string           `json:"address"`
-	State    string           `json:"state"`
-	Received int64            `json:"received"`
-	Sample   *protocol.Sample `json:"sample"`
-	Console  bool             `json:"console"`
-	Alerts   []Condition      `json:"alerts"`
+	ID                  string           `json:"id"`
+	Name                string           `json:"name"`
+	Address             string           `json:"address"`
+	BoardModel          string           `json:"board_model,omitempty"`
+	SoCModel            string           `json:"soc_model,omitempty"`
+	CPUTopology         string           `json:"cpu_topology,omitempty"`
+	State               string           `json:"state"`
+	Received            int64            `json:"received"`
+	AgentRelease        fleetRelease     `json:"agent_release"`
+	AgentCheckedHash    string           `json:"agent_checked_hash,omitempty"`
+	AgentCheckedAt      int64            `json:"agent_checked_at,omitempty"`
+	RootManagementReady bool             `json:"root_management_ready"`
+	Sample              *protocol.Sample `json:"sample"`
+	Console             bool             `json:"console"`
+	Alerts              []Condition      `json:"alerts"`
 }
 
 func digest(v string) string { x := sha256.Sum256([]byte(v)); return hex.EncodeToString(x[:]) }
@@ -154,7 +177,7 @@ func newHub(c Config) (*Hub, error) {
 	}
 	for _, n := range c.Nodes {
 		ip := net.ParseIP(n.Address)
-		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name) > 128 || addresses[ip.String()] || hashes[n.TokenHash] {
+		if !protocol.ID.MatchString(n.ID) || ip == nil || !ip.IsPrivate() || !validHash(n.TokenHash) || n.Name == "" || len(n.Name) > 128 || len(n.BoardModel) > 128 || len(n.SoCModel) > 128 || len(n.CPUTopology) > 128 || addresses[ip.String()] || hashes[n.TokenHash] {
 			return nil, errors.New("invalid node")
 		}
 		if _, ok := h.nodes[n.ID]; ok {
@@ -185,6 +208,10 @@ func newHub(c Config) (*Hub, error) {
 		return nil, e
 	}
 	if e = h.initHistory(); e != nil {
+		db.Close()
+		return nil, e
+	}
+	if e = h.initFleet(); e != nil {
 		db.Close()
 		return nil, e
 	}
@@ -310,10 +337,17 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid sample")
 		return
 	}
-	n, ok := h.nodes[s.Node]
+	n, ok := h.ingestNode(s.Node)
 	if !ok || !matches(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), n.TokenHash) || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		fail(w, 401, "agent denied")
 		return
+	}
+	if _, static := h.nodes[s.Node]; !static {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || !net.ParseIP(n.Address).Equal(net.ParseIP(host)) {
+			fail(w, 403, "enrolled node address differs")
+			return
+		}
 	}
 	if e := s.Validate(time.Now()); e != nil {
 		fail(w, 400, e.Error())
@@ -326,6 +360,18 @@ func (h *Hub) ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if _, static := h.nodes[s.Node]; !static {
+		result, err := tx.Exec("UPDATE fleet_nodes SET state='active', enrollment_hash='' WHERE id=? AND token_hash=? AND (state='active' OR (state='claimed' AND expires>?))", s.Node, n.TokenHash, time.Now().UnixMilli())
+		if err != nil {
+			fail(w, 503, "registration unavailable")
+			return
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count != 1 {
+			fail(w, 401, "registration expired")
+			return
+		}
+	}
 	var old []byte
 	e = tx.QueryRow("SELECT body FROM samples WHERE node=? AND instance=? AND seq=?", s.Node, s.Instance, s.Seq).Scan(&old)
 	if e == nil {
@@ -400,8 +446,14 @@ func stateAt(now time.Time, at int64) string {
 }
 func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 	out := []NodeView{}
-	for _, n := range h.cfg.Nodes {
-		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
+	registered, err := h.registeredNodes()
+	if err != nil {
+		fail(w, 503, "inventory unavailable")
+		return
+	}
+	release := h.releaseSummary()
+	for _, n := range registered {
+		v := NodeView{ID: n.ID, Name: n.Name, Address: n.Address, BoardModel: n.BoardModel, SoCModel: n.SoCModel, CPUTopology: n.CPUTopology, Console: n.SSHUser != "" && n.SSHKey != "" && n.SSHFingerprint != ""}
 		var data []byte
 		e := h.db.QueryRow("SELECT body,received FROM node_latest WHERE node=?", n.ID).Scan(&data, &v.Received)
 		if e == nil {
@@ -420,6 +472,12 @@ func (h *Hub) list(w http.ResponseWriter, r *http.Request) {
 			freshAt = v.Sample.At
 		}
 		v.State = state(freshAt)
+		v.AgentRelease = release
+		if k, e := h.keyInfo(n.ID); e == nil && k.Status == "verified" {
+			v.RootManagementReady = true
+			v.AgentCheckedHash = k.AgentHash
+			v.AgentCheckedAt = k.Checked
+		}
 		v.Alerts = conditions(v.State, v.Sample)
 		out = append(out, v)
 	}
@@ -473,6 +531,12 @@ func (h *Hub) handler() http.Handler {
 	m.HandleFunc("POST /api/v1/console/{id}/attach", h.auth(h.attachTicket))
 	m.HandleFunc("POST /api/v1/console/{id}/end", h.auth(h.endConsole))
 	m.HandleFunc("GET /api/v1/console", h.auth(h.console))
+	m.HandleFunc("GET /api/v1/fleet", h.auth(h.fleetStatus))
+	m.HandleFunc("GET /api/v1/fleet/bundle", h.auth(h.fleetBundle))
+	m.HandleFunc("POST /api/v1/fleet/enrollment", h.auth(h.fleetEnrollment))
+	m.HandleFunc("POST /api/v1/enroll", h.enroll)
+	m.HandleFunc("POST /api/v1/fleet/key", h.auth(h.fleetKey))
+	m.HandleFunc("POST /api/v1/fleet/action", h.auth(h.fleetAction))
 	if h.cfg.Web != "" {
 		static := http.FileServer(http.Dir(h.cfg.Web))
 		m.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
@@ -512,6 +576,9 @@ func main() {
 		log.Fatal(e)
 	}
 	defer h.db.Close()
+	if c.FleetEnabled && c.FleetAutoRegisterKeys {
+		go h.reconcileConfiguredKeys()
+	}
 	go func() {
 		for {
 			time.Sleep(time.Hour)
