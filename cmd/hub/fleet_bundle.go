@@ -26,7 +26,9 @@ func (h *Hub) fleetBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	files := map[string][]byte{"agent": artifact, "signature": sig, "sha256": []byte(rel.Hash + "\n")}
 	names := []string{"release.pub", "ca.crt", "madn-arm-agent.service", "madn-arm-rootctl", "provision-arm-node.py"}
-	if rel.Version!="" { names=append(names,"release.json","release.json.sig") }
+	if rel.Version != "" {
+		names = append(names, "release.json", "release.json.sig")
+	}
 	for _, name := range names {
 		data, e := readBounded(filepath.Join(h.cfg.FleetReleaseDir, name), 131072)
 		if e != nil {
@@ -37,7 +39,7 @@ func (h *Hub) fleetBundle(w http.ResponseWriter, r *http.Request) {
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for _, name := range append([]string{"agent","sha256","signature"},names...) {
+	for _, name := range append([]string{"agent", "sha256", "signature"}, names...) {
 		f, e := zw.Create(name)
 		if e != nil {
 			fail(w, 503, "bundle unavailable")

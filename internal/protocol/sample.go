@@ -78,8 +78,12 @@ func (s Sample) Validate(now time.Time) error {
 	if s.Cores < 1 || s.Cores > 4096 || s.RAMTotal == 0 || s.RAMUsed > s.RAMTotal || s.SwapUsed > s.SwapTotal || s.DiskUsed > s.DiskTotal || len(s.Host) > 255 || len(s.Kernel) > 255 || len(s.Arch) > 32 || len(s.EMMC) > 64 || len(s.Lifetime) > 32 || len(s.PreEOL) > 16 {
 		return errors.New("invalid measurements")
 	}
-	if s.DiskAvailable != nil && *s.DiskAvailable > s.DiskTotal-s.DiskUsed { return errors.New("invalid filesystem available bytes") }
-	if s.EMMCBytes != nil && (*s.EMMCBytes == 0 || *s.EMMCBytes > 1<<52) { return errors.New("invalid eMMC capacity") }
+	if s.DiskAvailable != nil && *s.DiskAvailable > s.DiskTotal-s.DiskUsed {
+		return errors.New("invalid filesystem available bytes")
+	}
+	if s.EMMCBytes != nil && (*s.EMMCBytes == 0 || *s.EMMCBytes > 1<<52) {
+		return errors.New("invalid eMMC capacity")
+	}
 	if len(s.Services) > 32 || (len(s.Services) > 0 && (s.ServicesAt <= 0 || s.ServicesAt > s.At || s.At-s.ServicesAt > 120000)) {
 		return errors.New("invalid service snapshot")
 	}
