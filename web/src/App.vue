@@ -14,7 +14,7 @@ const datacenterViews=['Summary','Nodes','Agent Management','Provisioning','SSH 
 const fleetIntent=ref('')
 const ranges=['1h','24h','7d','30d','90d','1y']
 const role=ref(''),username=ref('admin'),password=ref(''),error=ref(''),nodes=ref<any[]>([]),selected=ref(''),view=ref('Summary'),events=ref<any[]>([]),alertRows=ref<any[]>([]),history=ref<any[]>([]),clusterHistory=ref<any[]>([]),theme=ref<'dark'|'light'>('dark')
-const range=ref('1h'),windowStart=ref(0),windowEnd=ref(0),bucketStep=ref(5000),search=ref(''),treeOpen=ref(false),clusterOpen=ref(true),tasksOpen=ref(false),firstLoad=ref(true),historyLoading=ref(false),lastRefresh=ref(0),refreshing=ref(false),authBusy=ref(false),booting=ref(true)
+const range=ref('1h'),windowStart=ref(0),windowEnd=ref(0),bucketStep=ref(5000),search=ref(''),treeOpen=ref(false),clusterOpen=ref(true),tasksOpen=ref(false),firstLoad=ref(true),historyLoading=ref(false),lastRefresh=ref(0),refreshing=ref(false),authBusy=ref(false),booting=ref(true),showPassword=ref(false)
 const terminalEl=ref<HTMLElement|null>(null),consolePassword=ref(''),consoleState=ref('Disconnected'),consoleError=ref(''),consoleBusy=ref(false),consoleResumeAvailable=ref(false)
 const filteredNodes=computed(()=>nodes.value.filter(n=>(n.name+' '+n.address).toLowerCase().includes(search.value.trim().toLowerCase())))
 const node=computed(()=>nodes.value.find(n=>n.id===selected.value)),sample=computed(()=>node.value?.sample)
@@ -226,18 +226,98 @@ onUnmounted(()=>{clearInterval(timer);closeConsole()})
 </script>
 <template>
 <div v-if="booting" class="login"><p role="status">Checking session…</p></div>
-<div v-else-if="!role" class="login">
- <div class="login-shell">
-  <div class="login-brand"><div class="brand-mark"><Icon name="cluster"/></div><div><strong>MADN ARM Manager</strong><small>Physical ARM infrastructure</small></div></div>
-  <form @submit.prevent="login">
-   <div class="login-title"><h1>Sign in</h1><p>Connect to your local ARM infrastructure</p></div>
-   <label for="username">Username</label><input id="username" v-model="username" type="text" autocomplete="username" required placeholder="Username">
-   <label for="password">Password</label><input id="password" v-model="password" type="password" autocomplete="current-password" required placeholder="Enter password">
-   <p v-if="error" role="alert" class="form-error">{{error}}</p>
-   <button :disabled="authBusy" class="primary">{{authBusy?'Signing in…':'Sign in'}}</button>
-  </form>
-  <div class="login-foot"><Icon name="agent"/><span>Lab environment · private network only</span></div>
- </div>
+<div v-else-if="!role" class="login login-page">
+ <section class="login-shell" aria-label="MADN ARM Manager sign in">
+  <div class="login-panel">
+   <a class="login-brand-v2" href="#" aria-label="MADN ARM Manager">
+    <svg class="login-logo" viewBox="0 0 48 48" role="img" aria-label="MADN">
+     <defs><linearGradient id="madnLogo" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#39B8FF"/><stop offset="1" stop-color="#0757E8"/></linearGradient></defs>
+     <path d="M5 38 12 8q1-4 5-4h3l8 16 8-16h3q4 0 5 4l7 30H39l-4-18-7 13h-2l-7-13-4 18Z" fill="url(#madnLogo)" transform="translate(-2 2) scale(.94)"/>
+    </svg>
+    <span><strong>MADN</strong><b>ARM Manager</b></span>
+   </a>
+   <div class="login-copy">
+    <span class="login-eyebrow">PHYSICAL ARM INFRASTRUCTURE</span>
+    <h1>Welcome to <span>MADN ARM Manager</span></h1>
+    <p>Sign in to your account to continue.</p>
+   </div>
+   <form class="auth-form" @submit.prevent="login">
+    <div class="auth-field">
+     <label for="username">Username</label>
+     <div class="auth-input-wrap">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/></svg>
+      <input id="username" v-model="username" type="text" autocomplete="username" required placeholder="Enter your username">
+     </div>
+    </div>
+    <div class="auth-field">
+     <label for="password">Password</label>
+     <div class="auth-input-wrap">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 14v3"/></svg>
+      <input id="password" v-model="password" :type="showPassword?'text':'password'" autocomplete="current-password" required placeholder="Enter your password">
+      <button class="password-toggle" type="button" :aria-label="showPassword?'Hide password':'Show password'" :aria-pressed="showPassword" @click="showPassword=!showPassword">
+       <svg v-if="!showPassword" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+       <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a16 16 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.6 7 10 7a10 10 0 0 0 4-.8"/></svg>
+      </button>
+     </div>
+    </div>
+    <p v-if="error" role="alert" class="form-error">{{error}}</p>
+    <button :disabled="authBusy" class="primary auth-submit">{{authBusy?'Signing in…':'Sign In'}}</button>
+   </form>
+   <div class="login-secure-note">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg>
+    <span>Secure access to your workspace</span>
+   </div>
+   <div class="login-copyright">MADN NETWORK <span>·</span> INFRASTRUCTURE MANAGEMENT</div>
+  </div>
+  <div class="login-visual" aria-hidden="true">
+   <div class="visual-glow visual-glow-one"></div><div class="visual-glow visual-glow-two"></div>
+   <svg class="login-illustration" viewBox="0 0 760 680" role="presentation">
+    <defs>
+     <linearGradient id="visualBg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#244DEB"/><stop offset=".52" stop-color="#0878F5"/><stop offset="1" stop-color="#20B9F0"/></linearGradient>
+     <linearGradient id="screenFace" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#102B82"/><stop offset="1" stop-color="#0753C9"/></linearGradient>
+     <linearGradient id="deviceTop" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#55D7FF"/><stop offset="1" stop-color="#1688F4"/></linearGradient>
+     <linearGradient id="platformTop" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#54DFFF"/><stop offset="1" stop-color="#0874EE"/></linearGradient>
+     <filter id="softShadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="12"/></filter>
+    </defs>
+    <ellipse cx="386" cy="570" rx="280" ry="35" fill="#052E91" opacity=".28" filter="url(#softShadow)"/>
+    <path d="m90 482 280-162 300 174-281 164Z" fill="#0639B9" opacity=".9"/>
+    <path d="m90 463 280-162 300 174-281 163Z" fill="url(#platformTop)" stroke="#70E7FF" stroke-width="2"/>
+    <path d="m90 463 0 22 299 174v-20Z" fill="#0746C6"/><path d="m389 659 281-163v-21L389 637Z" fill="#073AAE"/>
+    <g opacity=".24" fill="#A9F4FF"><path d="m132 460 61-35 60 35-61 36Z"/><path d="m508 500 43-25 43 25-43 25Z"/><path d="m310 565 36-21 36 21-36 21Z"/></g>
+    <g transform="translate(265 105)">
+     <path d="m0 83 190-110 191 110v236L191 429 0 319Z" fill="#062F9F" opacity=".55"/>
+     <path d="m20 75 170-98 171 98v207L190 380 20 282Z" fill="#B6F6FF" opacity=".95"/>
+     <path d="m32 77 158-91 158 91v192l-158 91-158-91Z" fill="url(#screenFace)" stroke="#83E7FF" stroke-width="4"/>
+     <path d="m54 89 136-78 136 78v162l-136 79-136-79Z" fill="#1767D9"/>
+     <path d="M77 115h92v10H77zm0 25h63v7H77zm0 20h72v7H77z" fill="#40C9FF" opacity=".8"/>
+     <path d="M203 226v-60h17v60zm31 0v-93h17v93zm31 0v-72h17v72zm31 0v-119h17v119z" fill="#67E8FF"/>
+     <path d="m83 72 22-13 20 12-22 13Z" fill="#54DFFF"/><text x="92" y="73" fill="#B8F8FF" font-size="21" font-weight="700">M</text>
+     <path d="m170 382 38 22-18 27-47-27Z" fill="#D8FAFF"/><path d="m181 405 9 26 18-27" fill="#68DFFF"/>
+    </g>
+    <g transform="translate(90 315)">
+     <path d="m0 62 89-51 94 54-90 52Z" fill="#8AF0FF"/><path d="m0 62v68l93 54v-67Z" fill="#0A69D8"/><path d="m93 117 90-52v67l-90 52Z" fill="#0848BE"/>
+     <path d="m0 62 89-51 94 54-90 52Z" fill="url(#deviceTop)" stroke="#9AF4FF" stroke-width="2"/>
+     <path d="m35 50 54-31 55 32-54 31Z" fill="#0B55C8"/><path d="m35 50v32l55 31V81Z" fill="#063DAD"/><path d="m90 81 54-30v32l-54 30Z" fill="#0738A0"/>
+     <path d="m51 50 30-17 18 10-30 17Z" fill="#64DFFF"/><circle cx="55" cy="94" r="4" fill="#79F5FF"/>
+    </g>
+    <g transform="translate(487 365) scale(.88)">
+     <path d="m0 62 89-51 94 54-90 52Z" fill="#8AF0FF"/><path d="m0 62v68l93 54v-67Z" fill="#0A69D8"/><path d="m93 117 90-52v67l-90 52Z" fill="#0848BE"/>
+     <path d="m0 62 89-51 94 54-90 52Z" fill="url(#deviceTop)" stroke="#9AF4FF" stroke-width="2"/>
+     <path d="m35 50 54-31 55 32-54 31Z" fill="#0B55C8"/><path d="m35 50v32l55 31V81Z" fill="#063DAD"/><path d="m90 81 54-30v32l-54 30Z" fill="#0738A0"/>
+     <path d="m51 50 30-17 18 10-30 17Z" fill="#64DFFF"/><circle cx="55" cy="94" r="4" fill="#79F5FF"/>
+    </g>
+    <g transform="translate(328 475) scale(.72)">
+     <path d="m0 62 89-51 94 54-90 52Z" fill="#8AF0FF"/><path d="m0 62v68l93 54v-67Z" fill="#0A69D8"/><path d="m93 117 90-52v67l-90 52Z" fill="#0848BE"/>
+     <path d="m0 62 89-51 94 54-90 52Z" fill="url(#deviceTop)" stroke="#9AF4FF" stroke-width="2"/>
+     <path d="m35 50 54-31 55 32-54 31Z" fill="#0B55C8"/><path d="m35 50v32l55 31V81Z" fill="#063DAD"/><path d="m90 81 54-30v32l-54 30Z" fill="#0738A0"/>
+    </g>
+    <g transform="translate(112 112)"><rect width="116" height="82" rx="12" fill="#0B49C6" stroke="#59DFFF" stroke-width="2"/><path d="M24 60V43h12v17zm24 0V28h12v32zm24 0V16h12v44z" fill="#75EDFF"/><path d="M20 68h78" stroke="#4AC8FF" stroke-width="3" opacity=".6"/></g>
+    <g transform="translate(555 100)"><rect width="104" height="72" rx="11" fill="#5BDDFB" opacity=".85"/><path d="M22 46V28h12v18zm22 0V19h12v27zm22 0V35h12v11z" fill="#D8FCFF"/></g>
+    <g transform="translate(572 216)"><rect width="88" height="65" rx="11" fill="#143EB7" stroke="#52DFFF" stroke-width="2"/><text x="25" y="46" font-size="36" font-weight="700" fill="#75E9FF">M</text></g>
+    <g fill="#8DF3FF"><circle cx="75" cy="270" r="5"/><circle cx="236" cy="85" r="4"/><circle cx="650" cy="330" r="5"/><circle cx="490" cy="75" r="4"/></g>
+   </svg>
+  </div>
+ </section>
 </div>
 <div v-else class="app">
  <header class="topbar">
